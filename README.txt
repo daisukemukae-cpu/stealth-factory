@@ -1,4 +1,17 @@
-STEALTH FACTORY PWA starter
-Upload these 5 files to the ROOT of your GitHub Pages repository. Enable Settings > Pages > Deploy from a branch > main > /(root). Open the resulting HTTPS site in Safari.
-Enter Supabase Project URL and the sb_publishable_ key only. Never use a secret/service_role key.
-This is an initial app shell: dashboard, inventory list/add, customer list/add, sales list. RLS policies must permit the signed-in role to perform the intended operations. Test with non-sensitive data first.
+STEALTH FACTORY PWA update
+
+Added:
+- Inventory product photo upload (iPhone photo library/camera picker)
+- Product photo thumbnails in inventory
+- Sales entry: product, quantity, unit price, channel (store/event/DM), notes
+- Stock quantity decrement after sale entry
+
+Before using image upload:
+1. Open Supabase SQL Editor.
+2. Run SETUP_STORAGE.sql.
+3. Upload all files in this folder to the root of the existing GitHub repository, replacing same-name files.
+
+Important:
+- This is an early operational build, not a production-audited accounting system.
+- Sales header and item/stock updates are separate requests; if the network fails mid-operation, check the records before retrying to avoid duplicates.
+- Review and tighten Supabase RLS before inviting staff or storing sensitive customer data.
