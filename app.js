@@ -250,7 +250,10 @@ async function productsView(view) {
           name,
           variety: $('variety').value.trim() || null,
           lineage: $('lineage').value.trim() || null,
-          stock_quantity: isNewSale ? Number(product.stock_quantity) : (requestedStatus === 'sold' ? 0 : qty),
+          // Sale stock/status must be changed only by sf_register_sale().
+          // Keeping these fields out of the metadata update prevents a partial
+          // inventory mutation if the RPC later fails.
+          ...(isNewSale ? {} : { stock_quantity: requestedStatus === 'sold' ? 0 : qty }),
           selling_price: soldPrice,
           event_price: $('eventPrice').value === '' ? null : Number($('eventPrice').value),
           dm_price: $('dmPrice').value === '' ? null : Number($('dmPrice').value),
@@ -262,14 +265,13 @@ async function productsView(view) {
           other_cost_jpy: Number($('otherCost').value) || 0,
           paypal_fee_rate: feePercent / 100,
           target_profit_margin: $('targetMargin').value === '' ? null : Number($('targetMargin').value),
-          status: isNewSale ? product.status : requestedStatus,
+          ...(isNewSale ? {} : { status: requestedStatus }),
           image_url: kept[0] || null,
           image_urls: kept,
           parent_type: $('parentType').value || null,
           parent_image_url: parentImage,
           customer_id: customerId
         };
-        if (isNewSale) record.stock_quantity = Number(product.stock_quantity);
         const saved = product
           ? await db.from('products').update(record).eq('id', product.id)
           : await db.from('products').insert(record);
