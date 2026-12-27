@@ -107,3 +107,98 @@ FROM public.purchase_items pi
 JOIN public.purchases p ON p.id = pi.purchase_id;
 
 GRANT SELECT ON public.v_purchase_item_landed_cost TO authenticated;
+
+
+-- Atomic lot receipt: creates purchase, cost allocations, stock movements and stock increments
+-- in one transaction. Caller must be an authenticated admin.
+CREATE OR REPLACE FUNCTION public.sf_create_purchase(
+  p_header jsonb,
+  p_items jsonb
+) RETURNS uuid
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+DECLARE
+  v_purchase_id uuid;
+  v_item jsonb;
+  v_product_id uuid;
+  v_qty integer;
+  v_amount numeric(14,2);
+  v_total_base numeric(14,2) := 0;
+  v_shipping numeric(14,2);
+  v_quarantine numeric(14,2);
+  v_paypal numeric(14,2);
+  v_other numeric(14,2);
+  v_weight numeric(14,8);
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.is_admin() THEN
+    RAISE EXCEPTION '管理者権限が必要です';
+  END IF;
+  IF jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
+    RAISE EXCEPTION '仕入れ商品を1件以上指定してください';
+  END IF;
+  FOR v_item IN SELECT value FROM jsonb_array_elements(p_items)
+  LOOP
+    v_qty := (v_item->>'quantity')::integer;
+    v_amount := (v_item->>'unit_purchase_amount')::numeric;
+    IF v_qty < 1 OR v_amount < 0 THEN
+      RAISE EXCEPTION '数量または仕入れ金額が不正です';
+    END IF;
+    v_total_base := v_total_base + v_qty * v_amount;
+  END LOOP;
+  IF v_total_base <= 0 THEN RAISE EXCEPTION '仕入れ合計が0です'; END IF;
+
+  v_shipping := COALESCE((p_header->>'shipping_cost')::numeric,0);
+  v_quarantine := COALESCE((p_header->>'quarantine_cost')::numeric,0);
+  v_paypal := COALESCE((p_header->>'paypal_fee')::numeric,0);
+  v_other := COALESCE((p_header->>'other_cost')::numeric,0);
+  IF LEAST(v_shipping,v_quarantine,v_paypal,v_other) < 0 THEN
+    RAISE EXCEPTION '諸経費は0以上で入力してください';
+  END IF;
+
+  INSERT INTO public.purchases
+    (supplier,currency,exchange_rate,total_amount,shipping_cost,quarantine_cost,paypal_fee,purchase_date,notes,purchase_code,status,other_cost,created_by)
+  VALUES
+    (NULLIF(p_header->>'supplier',''),COALESCE(NULLIF(p_header->>'currency',''),'NTD'),
+     COALESCE((p_header->>'exchange_rate')::numeric,1),v_total_base,
+     v_shipping,v_quarantine,v_paypal,NULLIF(p_header->>'purchase_date','')::date,
+     NULLIF(p_header->>'notes',''),NULLIF(p_header->>'purchase_code',''),'received',v_other,auth.uid())
+  RETURNING id INTO v_purchase_id;
+
+  FOR v_item IN SELECT value FROM jsonb_array_elements(p_items)
+  LOOP
+    v_product_id := (v_item->>'product_id')::uuid;
+    v_qty := (v_item->>'quantity')::integer;
+    v_amount := (v_item->>'unit_purchase_amount')::numeric;
+    v_weight := (v_qty * v_amount) / v_total_base;
+
+    PERFORM 1 FROM public.products WHERE id=v_product_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION '商品が見つかりません: %',v_product_id; END IF;
+
+    INSERT INTO public.purchase_items
+      (purchase_id,product_id,quantity,unit_purchase_amount,
+       allocated_shipping_jpy,allocated_quarantine_jpy,allocated_paypal_fee_jpy,allocated_other_cost_jpy)
+    VALUES
+      (v_purchase_id,v_product_id,v_qty,v_amount,
+       round(v_shipping*v_weight,2),round(v_quarantine*v_weight,2),
+       round(v_paypal*v_weight,2),round(v_other*v_weight,2));
+
+    UPDATE public.products
+      SET stock_quantity = stock_quantity + v_qty,
+          status = CASE WHEN status='sold' THEN 'available' ELSE status END
+      WHERE id=v_product_id;
+
+    INSERT INTO public.inventory_movements
+      (product_id,movement_type,quantity_delta,unit_cost_jpy,reference_note,purchase_id)
+    VALUES
+      (v_product_id,'purchase',v_qty,
+       round((v_amount*COALESCE((p_header->>'exchange_rate')::numeric,1))
+        + ((v_shipping+v_quarantine+v_paypal+v_other)*v_weight/v_qty),2),
+       '仕入ロット '||COALESCE(NULLIF(p_header->>'purchase_code',''),v_purchase_id::text),
+       v_purchase_id);
+  END LOOP;
+  RETURN v_purchase_id;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION public.sf_create_purchase(jsonb,jsonb) TO authenticated;
