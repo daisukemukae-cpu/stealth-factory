@@ -11,8 +11,9 @@ window.renderManagementDashboard = async function(view, db) {
     db.from('purchases').select('total_amount,currency,exchange_rate,shipping_cost,quarantine_cost,paypal_fee,other_cost,purchase_date'),
     db.from('v_sale_cash_balance').select('sale_id,total_amount,paid_amount,refunded_amount,net_received,outstanding_amount')
   ]);
-  const err = [salesR,itemsR,allocationsR,cashR,expensesR,purchasesR,balancesR].find(x=>x.error);
-  if (err) { view.innerHTML = '<p>集計エラー: '+esc(err.error.message)+'</p><p class="muted">必要なDB更新がまだ適用されていない可能性があります。</p>'; return; }
+  const coreErr = [salesR,itemsR,allocationsR,cashR,balancesR].find(x=>x.error);
+  if (coreErr) { view.innerHTML = '<p>集計エラー: '+esc(coreErr.error.message)+'</p><p class="muted">必要なDB更新または閲覧権限を確認してください。</p>'; return; }
+  const optionalWarnings=[expensesR.error?'経費データは管理者権限が必要です。':'',purchasesR.error?'仕入れ累計は管理者権限が必要です。':''].filter(Boolean);
   const sales=salesR.data||[], items=itemsR.data||[], allocations=allocationsR.data||[], cash=cashR.data||[], expenses=expensesR.data||[], purchases=purchasesR.data||[], balances=balancesR.data||[];
   const yen=n=>'¥'+Math.round(Number(n)||0).toLocaleString('ja-JP');
   const now=new Date(), monthStart=new Date(now.getFullYear(),now.getMonth(),1), nextMonth=new Date(now.getFullYear(),now.getMonth()+1,1);
@@ -44,6 +45,7 @@ window.renderManagementDashboard = async function(view, db) {
   const wmax=Math.max(1,...weekdays.map(x=>x.value));
   view.innerHTML=`<h2>経営ダッシュボード</h2>
     <p class="muted">${now.getFullYear()}年${now.getMonth()+1}月の速報値。売上・原価・経費の登録状況により変動します。</p>
+    ${optionalWarnings.length?`<p class="muted">権限による表示制限：${optionalWarnings.map(esc).join(' / ')}</p>`:''}
     <div class="stats">
       <div class="stat">今月売上<strong>${yen(currentRevenue)}</strong></div>
       <div class="stat">粗利益（原価確定分）<strong>${yen(gross)}</strong></div>
@@ -69,7 +71,7 @@ window.renderManagementDashboard = async function(view, db) {
       <button id="saveCash">入金・返金を記録</button><p id="cashMsg" class="muted"></p>
     </section>
     <section><h3>売上別の回収状況</h3>${sales.slice().sort((a,b)=>String(b.sold_at).localeCompare(String(a.sold_at))).map(x=>{const b=balanceBySale.get(x.id);return `<div class="item"><div><b>${esc(x.sales_channel||'売上')} ・ ${x.sold_at?new Date(x.sold_at).toLocaleDateString('ja-JP'):''}</b><small>売上 ${yen(x.total_amount)} / 入金 ${yen(b?.net_received||0)} / 決済手数料 ${yen(b?.fees_paid||0)} / 未回収 ${yen(b?.outstanding_amount??x.total_amount)}</small></div><b>${yen(b?.outstanding_amount??x.total_amount)}</b></div>`}).join('')||'<p class="muted">売上がありません。</p>'}</section>
-    <section><h3>経費を登録</h3>
+    <section><h3>経費を登録</h3>${expensesR.error?'<p class="muted">経費の閲覧・登録には管理者権限が必要です。</p>':''}
       <label>対象月</label><input id="expenseMonth" type="month" value="${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}">
       <label>費目</label><select id="expenseCategory"><option value="rent">家賃</option><option value="payroll">人件費</option><option value="utilities">水道光熱費</option><option value="marketing">広告・販促</option><option value="supplies">備品・資材</option><option value="travel">交通・出張</option><option value="tax">税金</option><option value="other">その他</option></select>
       <label>内容</label><input id="expenseDescription" placeholder="例：店舗家賃">
