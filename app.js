@@ -27,22 +27,53 @@ function connect() {
 if (localStorage.sfurl && localStorage.sfkey) {
   $('url').value = localStorage.sfurl;
   $('key').value = localStorage.sfkey;
-  db = supabase.createClient(localStorage.sfurl, localStorage.sfkey);
+  db = supabase.createClient(localStorage.sfurl, localStorage.sfkey, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+  });
   show('auth');
 } else show('connect');
 
 $('save').onclick = connect;
 $('signin').onclick = async () => {
-  const { data, error } = await db.auth.signInWithPassword({
-    email: $('email').value,
-    password: $('password').value
-  });
-  if (error) { $('authmsg').textContent = error.message; return; }
-  show('main');
-  $('who').textContent = data.user.email;
-  await render();
+  const button = $('signin');
+  button.disabled = true;
+  $('authmsg').textContent = '認証中...';
+  try {
+    if (!db) throw new Error('先にSupabase接続情報を保存してください');
+    const { data, error } = await db.auth.signInWithPassword({
+      email: $('email').value.trim(),
+      password: $('password').value
+    });
+    if (error) throw error;
+    if (!data.user) throw new Error('ログインユーザーを確認できませんでした');
+    show('main');
+    $('who').textContent = data.user.email || '';
+    $('authmsg').textContent = '';
+    await render();
+  } catch (error) {
+    $('authmsg').textContent = 'ログインエラー: ' + (error.message || error);
+  } finally {
+    button.disabled = false;
+  }
 };
-$('logout').onclick = async () => { await db.auth.signOut(); show('auth'); };
+$('logout').onclick = async () => {
+  if (db) await db.auth.signOut();
+  show('auth');
+};
+if (db) {
+  db.auth.getSession().then(async ({data, error}) => {
+    if (error) { $('authmsg').textContent = 'セッション確認エラー: ' + error.message; return; }
+    const session = data?.session;
+    if (session?.user) {
+      show('main');
+      $('who').textContent = session.user.email || '';
+      await render();
+    } else show('auth');
+  }).catch(error => { $('authmsg').textContent = '認証状態を確認できません: ' + (error.message || error); });
+  db.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT' || !session) show('auth');
+  });
+}
 document.querySelectorAll('nav button').forEach((button) => {
   button.onclick = () => { tab = button.dataset.tab; render(); };
 });
