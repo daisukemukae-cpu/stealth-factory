@@ -451,8 +451,11 @@ CREATE OR REPLACE VIEW public.v_sale_cash_balance WITH (security_invoker=true) A
 SELECT s.id AS sale_id,s.total_amount,
  COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='payment'),0) AS paid_amount,
  COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='refund'),0) AS refunded_amount,
+ COALESCE(sum(t.fee_jpy) FILTER(WHERE t.transaction_type='payment'),0) AS fees_paid,
  COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='payment'),0)
  - COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='refund'),0) AS net_received,
+ COALESCE(sum(t.amount_jpy-t.fee_jpy) FILTER(WHERE t.transaction_type='payment'),0)
+ - COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='refund'),0) AS net_cash_received,
  s.total_amount - (COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='payment'),0)
  - COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='refund'),0)) AS outstanding_amount
 FROM public.sales s LEFT JOIN public.sale_cash_transactions t ON t.sale_id=s.id
