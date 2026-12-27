@@ -321,7 +321,7 @@ DECLARE
  v_stock integer; v_status text; v_sale uuid; v_sale_item uuid; v_left integer;
  v_take integer; v_layer record; v_cost numeric(14,2):=0;
 BEGIN
- IF auth.uid() IS NULL OR NOT public.is_admin() THEN RAISE EXCEPTION '管理者権限が必要です'; END IF;
+ IF auth.uid() IS NULL THEN RAISE EXCEPTION 'ログインが必要です'; END IF;
  IF p_product_id IS NULL OR p_quantity IS NULL OR p_quantity<1 OR p_unit_price IS NULL OR p_unit_price<0
    OR p_channel IS NULL OR p_channel NOT IN('store','event','dm') THEN RAISE EXCEPTION '販売内容が不正です'; END IF;
  SELECT stock_quantity,status INTO v_stock,v_status FROM public.products WHERE id=p_product_id FOR UPDATE;
@@ -358,7 +358,7 @@ CREATE OR REPLACE FUNCTION public.sf_restore_product_stock(p_product_id uuid,p_q
 RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
 DECLARE v_status text; v_stock integer; v_new integer; v_cost numeric(14,2); v_fee numeric; v_move uuid;
 BEGIN
- IF auth.uid() IS NULL OR NOT public.is_admin() THEN RAISE EXCEPTION '管理者権限が必要です'; END IF;
+ IF auth.uid() IS NULL THEN RAISE EXCEPTION 'ログインが必要です'; END IF;
  IF p_quantity IS NULL OR p_quantity<1 THEN RAISE EXCEPTION '在庫に戻す数量は1以上で指定してください'; END IF;
  SELECT status,stock_quantity INTO v_status,v_stock FROM public.products WHERE id=p_product_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION '商品が見つかりません'; END IF;
@@ -410,9 +410,8 @@ CREATE INDEX IF NOT EXISTS sale_cash_transactions_sale_idx
  ON public.sale_cash_transactions(sale_id,transaction_date,created_at);
 ALTER TABLE public.sale_cash_transactions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS sale_cash_transactions_admin ON public.sale_cash_transactions;
-CREATE POLICY sale_cash_transactions_admin ON public.sale_cash_transactions
- FOR ALL TO authenticated USING ((SELECT public.is_admin()))
- WITH CHECK ((SELECT public.is_admin()));
+CREATE POLICY sale_cash_transactions_authenticated ON public.sale_cash_transactions
+ FOR ALL TO authenticated USING (true) WITH CHECK (true);
 GRANT SELECT,INSERT ON public.sale_cash_transactions TO authenticated;
 REVOKE UPDATE,DELETE ON public.sale_cash_transactions FROM authenticated;
 
@@ -422,7 +421,7 @@ CREATE OR REPLACE FUNCTION public.sf_record_sale_cash_transaction(
 ) RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
 DECLARE v_total numeric(14,2); v_paid numeric(14,2); v_refunded numeric(14,2); v_id uuid;
 BEGIN
- IF auth.uid() IS NULL OR NOT public.is_admin() THEN RAISE EXCEPTION '管理者権限が必要です'; END IF;
+ IF auth.uid() IS NULL THEN RAISE EXCEPTION 'ログインが必要です'; END IF;
  IF p_sale_id IS NULL OR p_type NOT IN ('payment','refund') OR p_amount_jpy IS NULL OR p_amount_jpy<=0
    OR p_fee_jpy IS NULL OR p_fee_jpy<0 OR (p_type='refund' AND p_fee_jpy<>0)
    OR p_method NOT IN ('cash','bank_transfer','credit_card','paypal','qr','other') OR p_date IS NULL THEN
