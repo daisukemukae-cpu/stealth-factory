@@ -128,7 +128,7 @@ async function productsView(view) {
       const cost = landedCost(p);
       const profit = profitFor(p);
       const stock = p.status === 'sold' ? 0 : Math.max(0, Number(p.stock_quantity) || 0);
-      return `<article class="item inventory">
+      return `<article class="item inventory" data-product-id="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.name)}を編集">
         <div class="product-photos">${images.slice(0, 3).map(url => `<img src="${esc(url)}" alt="${esc(p.name)}">`).join('') || '<span>NO IMAGE</span>'}</div>
         <div class="product-info">
           <b>${esc(p.product_code)} ${esc(p.name)}</b>
@@ -138,7 +138,7 @@ async function productsView(view) {
           <small>仕入原価 ${yen(cost)}</small>
           <small>見込利益 ${yen(profit)}</small>
           <small>${esc(p.parent_type || '親株情報なし')} ${p.customer_id ? '・顧客紐付け済' : ''}</small>
-          <button class="edit" data-id="${esc(p.id)}">EDIT / 修正</button>
+          <button class="edit" type="button">EDIT / 修正</button>
         </div>
       </article>`;
     }).join('') || '在庫なし';
@@ -218,9 +218,11 @@ async function productsView(view) {
         const price = Number($('price').value);
         const requestedStatus = $('status').value;
         const isNewSale = Boolean(product && requestedStatus === 'sold' && product.status !== 'sold');
+        const isRestore = Boolean(product && product.status === 'sold' && requestedStatus !== 'sold');
         if (!name) throw new Error('商品名を入力してください');
         if (!product && requestedStatus === 'sold') throw new Error('新規商品は先に販売可能として登録し、SALESから販売登録してください');
         if (!Number.isInteger(qty) || qty < 0 || !Number.isFinite(price) || price < 0) throw new Error('在庫数・販売価格を確認してください');
+        if (isRestore && qty < 1) throw new Error('売却済み商品を在庫に戻す場合は、戻す数量を1以上入力してください');
         if (isNewSale && (!Number.isInteger(Number(product.stock_quantity)) || Number(product.stock_quantity) < 1)) throw new Error('売却できる在庫がありません');
 
         const removed = [...document.querySelectorAll('.removePhoto:checked')].map(el => Number(el.value));
@@ -245,7 +247,7 @@ async function productsView(view) {
           name,
           variety: $('variety').value.trim() || null,
           lineage: $('lineage').value.trim() || null,
-          stock_quantity: isNewSale ? Number(product.stock_quantity) : (requestedStatus === 'sold' ? 0 : qty),
+          stock_quantity: (isNewSale || isRestore) ? Number(product.stock_quantity) : (requestedStatus === 'sold' ? 0 : qty),
           selling_price: soldPrice,
           event_price: $('eventPrice').value === '' ? null : Number($('eventPrice').value),
           dm_price: $('dmPrice').value === '' ? null : Number($('dmPrice').value),
@@ -257,18 +259,23 @@ async function productsView(view) {
           other_cost_jpy: Number($('otherCost').value) || 0,
           paypal_fee_rate: feePercent / 100,
           target_profit_margin: $('targetMargin').value === '' ? null : Number($('targetMargin').value),
-          status: isNewSale ? product.status : requestedStatus,
+          status: (isNewSale || isRestore) ? product.status : requestedStatus,
           image_url: kept[0] || null,
           image_urls: kept,
           parent_type: $('parentType').value || null,
           parent_image_url: parentImage,
           customer_id: customerId
         };
-        if (isNewSale) record.stock_quantity = Number(product.stock_quantity);
+        if (isNewSale || isRestore) record.stock_quantity = Number(product.stock_quantity);
         const saved = product
           ? await db.from('products').update(record).eq('id', product.id)
           : await db.from('products').insert(record);
         if (saved.error) throw saved.error;
+
+        if (isRestore) {
+          const restored = await db.rpc('sf_restore_product_stock', { p_product_id: product.id, p_quantity: qty });
+          if (restored.error) throw new Error(`商品情報は保存されましたが、在庫復帰に失敗しました。数量・状態は変更されていません: ${restored.error.message}`);
+        }
 
         if (isNewSale) {
           const sale = await db.rpc('sf_register_sale', {
@@ -282,7 +289,7 @@ async function productsView(view) {
           if (sale.error) throw new Error(`商品情報は保存されましたが、売上登録は失敗しました。在庫・売却状態は販売関数で変更されていません: ${sale.error.message}`);
         }
 
-        note(isNewSale ? '売上を登録し、在庫を0に更新しました' : '商品情報を保存しました');
+        note(isNewSale ? '売上を登録し、在庫を0に更新しました' : (isRestore ? '在庫を復帰し、在庫履歴にも記録しました' : '商品情報を保存しました'));
         editor.innerHTML = '';
         await productsView(view);
       } catch (error) {
