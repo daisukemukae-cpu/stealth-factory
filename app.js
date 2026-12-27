@@ -123,7 +123,7 @@ async function productsView(view) {
       const cost = landedCost(p);
       const profit = profitFor(p);
       const stock = p.status === 'sold' ? 0 : Math.max(0, Number(p.stock_quantity) || 0);
-      return `<article class="item inventory">
+      return `<article class="item inventory product-card" data-product-id="${esc(p.id)}" role="button" tabindex="0" aria-label="商品を編集: ${esc(p.name)}">
         <div class="product-photos">${images.slice(0, 3).map(url => `<img src="${esc(url)}" alt="${esc(p.name)}">`).join('') || '<span>NO IMAGE</span>'}</div>
         <div class="product-info">
           <b>${esc(p.product_code)} ${esc(p.name)}</b>
@@ -201,7 +201,17 @@ async function productsView(view) {
     };
     [...costInputs, 'price'].forEach(id => $(id).addEventListener('input', calculatePreview));
     calculatePreview();
-    $('status').onchange = () => { $('soldFields').hidden = $('status').value !== 'sold' || !product || product.status === 'sold'; $('qty').disabled = $('status').value === 'sold'; };
+    $('status').onchange = () => {
+      const nextStatus = $('status').value;
+      $('soldFields').hidden = nextStatus !== 'sold' || !product || product.status === 'sold';
+      $('qty').disabled = nextStatus === 'sold';
+      // Sold items have zero stock. Suggest one unit on restore, then let the user
+      // enter the actual quantity before saving.
+      if (product?.status === 'sold' && nextStatus !== 'sold' && Number($('qty').value) === 0) {
+        $('qty').value = '1';
+        note('在庫復帰：数量を1で仮入力しました。実際の在庫数に変更して保存してください。');
+      }
+    };
     $('cancel').onclick = () => { editor.innerHTML = ''; };
 
     $('submit').onclick = async () => {
@@ -288,11 +298,18 @@ async function productsView(view) {
   }
 
   $('add').onclick = () => openForm();
-  list.addEventListener('click', (event) => {
-    const button = event.target.closest('.edit');
-    if (!button) return;
-    const product = data.find(p => String(p.id) === button.dataset.id);
+  const editFromCard = (event) => {
+    const card = event.target.closest('.product-card');
+    if (!card || !list.contains(card)) return;
+    const product = data.find(p => String(p.id) === card.dataset.productId);
     if (product) openForm(product);
+  };
+  list.addEventListener('click', editFromCard);
+  list.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!event.target.closest('.product-card')) return;
+    event.preventDefault();
+    editFromCard(event);
   });
   drawList();
 }
