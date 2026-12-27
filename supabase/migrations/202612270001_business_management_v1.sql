@@ -1,6 +1,7 @@
 -- STEALTH FACTORY business management v1
--- Additive only: preserves all existing products, sales, customers and cost records.
--- Apply to a staging database first; do not backfill historic lots without source documents.
+-- Additive schema only. Verified against the live public schema on 2026-12-27.
+-- Existing products, purchases, sales and inventory movement rows are retained.
+-- Apply to a staging database and validate RLS before production deployment.
 
 ALTER TABLE public.purchases
   ADD COLUMN IF NOT EXISTS purchase_code text,
@@ -41,10 +42,8 @@ CREATE TABLE IF NOT EXISTS public.purchase_items (
   UNIQUE (purchase_id, product_id)
 );
 
-CREATE INDEX IF NOT EXISTS purchase_items_purchase_idx
-  ON public.purchase_items (purchase_id);
-CREATE INDEX IF NOT EXISTS purchase_items_product_idx
-  ON public.purchase_items (product_id);
+CREATE INDEX IF NOT EXISTS purchase_items_purchase_idx ON public.purchase_items (purchase_id);
+CREATE INDEX IF NOT EXISTS purchase_items_product_idx ON public.purchase_items (product_id);
 
 ALTER TABLE public.inventory_movements
   ADD COLUMN IF NOT EXISTS purchase_id uuid REFERENCES public.purchases(id) ON DELETE SET NULL,
@@ -54,7 +53,7 @@ ALTER TABLE public.inventory_movements
 CREATE TABLE IF NOT EXISTS public.operating_expenses (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   expense_month date NOT NULL,
-  category text NOT NULL CHECK (category IN ('rent','payroll','utilities','shipping','marketing','supplies','travel','tax','other')),
+  category text NOT NULL CHECK (category IN ('rent','payroll','utilities','marketing','supplies','travel','tax','other')),
   description text NOT NULL,
   amount_jpy numeric(14,2) NOT NULL CHECK (amount_jpy >= 0),
   vendor text,
@@ -67,8 +66,7 @@ CREATE TABLE IF NOT EXISTS public.operating_expenses (
   CHECK (date_trunc('month', expense_month)::date = expense_month)
 );
 
-CREATE INDEX IF NOT EXISTS operating_expenses_month_idx
-  ON public.operating_expenses (expense_month, category);
+CREATE INDEX IF NOT EXISTS operating_expenses_month_idx ON public.operating_expenses (expense_month, category);
 
 ALTER TABLE public.purchase_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.operating_expenses ENABLE ROW LEVEL SECURITY;
@@ -88,7 +86,6 @@ CREATE POLICY operating_expenses_admin ON public.operating_expenses
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.purchase_items TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.operating_expenses TO authenticated;
 
--- A view for management reporting. It does not mutate inventory or historic sales.
 CREATE OR REPLACE VIEW public.v_purchase_item_landed_cost
 WITH (security_invoker = true) AS
 SELECT
@@ -100,10 +97,9 @@ SELECT
   p.exchange_rate,
   pi.unit_purchase_amount,
   (pi.unit_purchase_amount * COALESCE(p.exchange_rate, 1))
-    + CASE WHEN pi.quantity > 0 THEN
-        (pi.allocated_shipping_jpy + pi.allocated_quarantine_jpy
-         + pi.allocated_paypal_fee_jpy + pi.allocated_other_cost_jpy) / pi.quantity
-      ELSE 0 END AS unit_landed_cost_jpy,
+    + (pi.allocated_shipping_jpy + pi.allocated_quarantine_jpy
+       + pi.allocated_paypal_fee_jpy + pi.allocated_other_cost_jpy) / pi.quantity
+      AS unit_landed_cost_jpy,
   (pi.unit_purchase_amount * COALESCE(p.exchange_rate, 1) * pi.quantity)
     + pi.allocated_shipping_jpy + pi.allocated_quarantine_jpy
     + pi.allocated_paypal_fee_jpy + pi.allocated_other_cost_jpy AS line_landed_cost_jpy
