@@ -23,7 +23,12 @@ window.renderManagementDashboard = async function(view, db) {
   const currentItems=items.filter(i=>{const sale=saleById.get(i.sale_id);return sale&&sale.sold_at&&new Date(sale.sold_at)>=monthStart&&new Date(sale.sold_at)<nextMonth;});
   const uncostedItems=currentItems.filter(i=>!costedSaleItemIds.has(i.id));
   const monthKey=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
-  const monthExpenses=expenses.filter(e=>e.expense_month && e.expense_month.slice(0,7)<=monthKey && (e.is_recurring || e.expense_month.slice(0,7)===monthKey));
+  const currentOneOffs=expenses.filter(e=>e.expense_month && e.expense_month.slice(0,7)===monthKey && !e.is_recurring);
+  const recurringLatest=new Map();
+  expenses.filter(e=>e.is_recurring && e.expense_month && e.expense_month.slice(0,7)<=monthKey)
+    .sort((a,b)=>String(a.expense_month).localeCompare(String(b.expense_month)))
+    .forEach(e=>recurringLatest.set((e.category||'')+'|'+(e.description||''),e));
+  const monthExpenses=[...recurringLatest.values(),...currentOneOffs];
   const fixed=monthExpenses.reduce((a,e)=>a+(Number(e.amount_jpy)||0),0);
   const gross=currentRevenue-cogs, operating=gross-fixed, margin=currentRevenue>0?gross/currentRevenue:0;
   const breakeven=margin>0?fixed/margin:0;
