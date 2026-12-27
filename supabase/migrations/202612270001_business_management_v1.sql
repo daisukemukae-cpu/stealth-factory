@@ -275,11 +275,9 @@ CREATE INDEX IF NOT EXISTS sale_item_cost_allocations_item_idx ON public.sale_it
 ALTER TABLE public.inventory_cost_layers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sale_item_cost_allocations ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS inventory_cost_layers_admin ON public.inventory_cost_layers;
-CREATE POLICY inventory_cost_layers_admin ON public.inventory_cost_layers FOR ALL TO authenticated
- USING ((SELECT public.is_admin())) WITH CHECK ((SELECT public.is_admin()));
+CREATE POLICY inventory_cost_layers_authenticated ON public.inventory_cost_layers FOR ALL TO authenticated USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS sale_item_cost_allocations_admin ON public.sale_item_cost_allocations;
-CREATE POLICY sale_item_cost_allocations_admin ON public.sale_item_cost_allocations FOR ALL TO authenticated
- USING ((SELECT public.is_admin())) WITH CHECK ((SELECT public.is_admin()));
+CREATE POLICY sale_item_cost_allocations_authenticated ON public.sale_item_cost_allocations FOR ALL TO authenticated USING (true) WITH CHECK (true);
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.inventory_cost_layers TO authenticated;
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.sale_item_cost_allocations TO authenticated;
 
