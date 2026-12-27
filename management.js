@@ -33,7 +33,8 @@ window.renderManagementDashboard = async function(view, db) {
     .forEach(e=>recurringLatest.set((e.category||'')+'|'+(e.description||''),e));
   const monthExpenses=[...recurringLatest.values(),...currentOneOffs];
   const fixed=monthExpenses.reduce((a,e)=>a+(Number(e.amount_jpy)||0),0);
-  const gross=currentRevenue-cogs, operating=gross-fixed, margin=currentRevenue>0?gross/currentRevenue:0;
+  const costedRevenue=currentItems.filter(i=>costedSaleItemIds.has(i.id)).reduce((sum,i)=>sum+(Number(i.quantity)||0)*(Number(i.unit_price)||0),0);
+  const gross=costedRevenue-cogs, operating=gross-fixed, margin=costedRevenue>0?gross/costedRevenue:0;
   const breakeven=margin>0?fixed/margin:0;
   const invested=purchases.reduce((a,p)=>a+(Number(p.total_amount)||0)*(p.currency==='JPY'?1:(Number(p.exchange_rate)||1))+(Number(p.shipping_cost)||0)+(Number(p.quarantine_cost)||0)+(Number(p.paypal_fee)||0)+(Number(p.other_cost)||0),0);
   const outstanding=balances.reduce((a,b)=>a+(Number(b.outstanding_amount)||0),0);
@@ -48,7 +49,7 @@ window.renderManagementDashboard = async function(view, db) {
     ${optionalWarnings.length?`<p class="muted">権限による表示制限：${optionalWarnings.map(esc).join(' / ')}</p>`:''}
     <div class="stats">
       <div class="stat">今月売上<strong>${yen(currentRevenue)}</strong></div>
-      <div class="stat">粗利益（原価確定分）<strong>${yen(gross)}</strong></div>
+      <div class="stat">粗利益（原価確定分）<strong>${yen(gross)}</strong><small>対象売上 ${yen(costedRevenue)}</small></div>
       <div class="stat">営業利益（概算）<strong>${yen(operating)}</strong></div>
       <div class="stat">月間経費<strong>${yen(fixed)}</strong></div>
       <div class="stat">損益分岐売上<strong>${yen(breakeven)}</strong></div>
