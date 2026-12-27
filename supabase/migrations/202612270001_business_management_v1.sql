@@ -412,8 +412,8 @@ DROP POLICY IF EXISTS sale_cash_transactions_admin ON public.sale_cash_transacti
 CREATE POLICY sale_cash_transactions_admin ON public.sale_cash_transactions
  FOR ALL TO authenticated USING ((SELECT public.is_admin()))
  WITH CHECK ((SELECT public.is_admin()));
-GRANT SELECT ON public.sale_cash_transactions TO authenticated;
-REVOKE INSERT,UPDATE,DELETE ON public.sale_cash_transactions FROM authenticated;
+GRANT SELECT,INSERT ON public.sale_cash_transactions TO authenticated;
+REVOKE UPDATE,DELETE ON public.sale_cash_transactions FROM authenticated;
 
 CREATE OR REPLACE FUNCTION public.sf_record_sale_cash_transaction(
  p_sale_id uuid,p_type text,p_amount_jpy numeric,p_method text,
