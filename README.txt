@@ -1,17 +1,19 @@
-STEALTH FACTORY PWA update
+STEALTH FACTORY v4
+更新内容:
+1. 商品写真 最大3枚（写真ライブラリ/カメラ）
+2. 参考親株/直親株の区分と親株写真
+3. 商品と顧客の紐付け
+4. 在庫商品を「売却済み」に変更した際、売却価格・販売先を入力して sales / sale_items に記録
+5. 顧客編集ボタンと顧客情報編集
+6. キャッシュ更新 v4
 
-Added:
-- Inventory product photo upload (iPhone photo library/camera picker)
-- Product photo thumbnails in inventory
-- Sales entry: product, quantity, unit price, channel (store/event/DM), notes
-- Stock quantity decrement after sale entry
+更新方法:
+- Supabase SQL Editorで MIGRATION_V4.sql を一度実行
+- ZIP内の index.html / app.js / style.css / manifest.json / README.txt をGitHubリポジトリ直下に上書き
+- GitHub Pages反映後、URL末尾 ?v=4 で開く
 
-Before using image upload:
-1. Open Supabase SQL Editor.
-2. Run SETUP_STORAGE.sql.
-3. Upload all files in this folder to the root of the existing GitHub repository, replacing same-name files.
-
-Important:
-- This is an early operational build, not a production-audited accounting system.
-- Sales header and item/stock updates are separate requests; if the network fails mid-operation, check the records before retrying to avoid duplicates.
-- Review and tighten Supabase RLS before inviting staff or storing sensitive customer data.
+注意:
+- 既存データは削除しません。
+- 「売却済み」へ変更した時点から売上データを作成します。過去に売却済みにした商品は自動で売上化しません。
+- 商品画像/親株画像はSupabase Storageの product-images バケットに保存します。
+- バケットがpublic設定の場合、画像URLを知る人は画像を閲覧できます。
