@@ -390,3 +390,69 @@ GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
 -- This function is invoked by the auth trigger, not directly through the Data API.
 REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC,anon,authenticated;
 REVOKE EXECUTE ON FUNCTION public.sf_add_purchase_cost_layer() FROM PUBLIC,anon,authenticated;
+
+
+-- Cash ledger: payment/refund records are append-only and linked to a sale.
+CREATE TABLE IF NOT EXISTS public.sale_cash_transactions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ sale_id uuid NOT NULL REFERENCES public.sales(id) ON DELETE RESTRICT,
+ transaction_type text NOT NULL CHECK(transaction_type IN ('payment','refund')),
+ amount_jpy numeric(14,2) NOT NULL CHECK(amount_jpy>0),
+ payment_method text NOT NULL CHECK(payment_method IN ('cash','bank_transfer','credit_card','paypal','qr','other')),
+ transaction_date date NOT NULL DEFAULT CURRENT_DATE,
+ reference text,
+ notes text,
+ created_by uuid REFERENCES auth.users(id),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sale_cash_transactions_sale_idx
+ ON public.sale_cash_transactions(sale_id,transaction_date,created_at);
+ALTER TABLE public.sale_cash_transactions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS sale_cash_transactions_admin ON public.sale_cash_transactions;
+CREATE POLICY sale_cash_transactions_admin ON public.sale_cash_transactions
+ FOR ALL TO authenticated USING ((SELECT public.is_admin()))
+ WITH CHECK ((SELECT public.is_admin()));
+GRANT SELECT ON public.sale_cash_transactions TO authenticated;
+REVOKE INSERT,UPDATE,DELETE ON public.sale_cash_transactions FROM authenticated;
+
+CREATE OR REPLACE FUNCTION public.sf_record_sale_cash_transaction(
+ p_sale_id uuid,p_type text,p_amount_jpy numeric,p_method text,
+ p_date date DEFAULT CURRENT_DATE,p_reference text DEFAULT NULL,p_notes text DEFAULT NULL
+) RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
+DECLARE v_total numeric(14,2); v_paid numeric(14,2); v_refunded numeric(14,2); v_id uuid;
+BEGIN
+ IF auth.uid() IS NULL OR NOT public.is_admin() THEN RAISE EXCEPTION '管理者権限が必要です'; END IF;
+ IF p_sale_id IS NULL OR p_type NOT IN ('payment','refund') OR p_amount_jpy IS NULL OR p_amount_jpy<=0
+   OR p_method NOT IN ('cash','bank_transfer','credit_card','paypal','qr','other') OR p_date IS NULL THEN
+  RAISE EXCEPTION '入金・返金内容が不正です';
+ END IF;
+ SELECT total_amount INTO v_total FROM public.sales WHERE id=p_sale_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION '売上が見つかりません'; END IF;
+ SELECT COALESCE(sum(amount_jpy) FILTER(WHERE transaction_type='payment'),0),
+        COALESCE(sum(amount_jpy) FILTER(WHERE transaction_type='refund'),0)
+ INTO v_paid,v_refunded FROM public.sale_cash_transactions WHERE sale_id=p_sale_id;
+ IF p_type='payment' AND v_paid-v_refunded+p_amount_jpy>v_total THEN
+  RAISE EXCEPTION '入金額が売上残額を超えています';
+ END IF;
+ IF p_type='refund' AND p_amount_jpy>v_paid-v_refunded THEN
+  RAISE EXCEPTION '返金額が実入金残額を超えています';
+ END IF;
+ INSERT INTO public.sale_cash_transactions(sale_id,transaction_type,amount_jpy,payment_method,transaction_date,reference,notes,created_by)
+ VALUES(p_sale_id,p_type,p_amount_jpy,p_method,p_date,p_reference,p_notes,auth.uid())
+ RETURNING id INTO v_id;
+ RETURN v_id;
+END $$;
+REVOKE EXECUTE ON FUNCTION public.sf_record_sale_cash_transaction(uuid,text,numeric,text,date,text,text) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.sf_record_sale_cash_transaction(uuid,text,numeric,text,date,text,text) TO authenticated;
+
+CREATE OR REPLACE VIEW public.v_sale_cash_balance WITH (security_invoker=true) AS
+SELECT s.id AS sale_id,s.total_amount,
+ COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='payment'),0) AS paid_amount,
+ COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='refund'),0) AS refunded_amount,
+ COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='payment'),0)
+ - COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='refund'),0) AS net_received,
+ s.total_amount - (COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='payment'),0)
+ - COALESCE(sum(t.amount_jpy) FILTER(WHERE t.transaction_type='refund'),0)) AS outstanding_amount
+FROM public.sales s LEFT JOIN public.sale_cash_transactions t ON t.sale_id=s.id
+GROUP BY s.id,s.total_amount;
+GRANT SELECT ON public.v_sale_cash_balance TO authenticated;
