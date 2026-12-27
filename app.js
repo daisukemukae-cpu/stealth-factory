@@ -92,6 +92,7 @@ async function render() {
     </div>`;
   } else if (tab === 'products') await productsView(view);
   else if (tab === 'customers') await customersView(view);
+  else if (tab === 'purchases') { if (window.renderPurchases) await window.renderPurchases(view, db); else view.textContent='仕入れ画面を読み込めません'; }
   else await salesView(view);
 }
 
