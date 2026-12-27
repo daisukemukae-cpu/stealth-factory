@@ -21,3 +21,8 @@
 .weekday-track{height:10px;background:#080909;border-radius:9px;overflow:hidden}
 .weekday-track i{display:block;height:100%;background:#9ab7a4;border-radius:9px}
 #saveExpense{width:100%;margin-top:12px}
+
+/* Purchase lot entry */
+#view textarea{width:100%;min-height:80px;padding:14px;margin:7px 0;background:#080909;color:#fff;border:1px solid #444;border-radius:5px;font:inherit}
+#view .stat small{display:block;color:#999;margin-top:8px;font-size:12px}
+#view section h3{margin-top:0}
