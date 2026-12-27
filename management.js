@@ -5,7 +5,7 @@ window.renderManagementDashboard = async function(view, db) {
   const [salesR, itemsR, allocationsR, cashR, expensesR, purchasesR, balancesR] = await Promise.all([
     db.from('sales').select('id,total_amount,sales_channel,sold_at'),
     db.from('sale_items').select('id,sale_id,product_id,quantity,unit_price'),
-    db.from('sale_item_cost_allocations').select('sale_item_id,line_cost_jpy'),
+    db.from('sale_item_cost_allocations').select('sale_item_id,quantity,line_cost_jpy'),
     db.from('sale_cash_transactions').select('sale_id,transaction_type,amount_jpy,fee_jpy,transaction_date,payment_method'),
     db.from('operating_expenses').select('expense_month,category,description,amount_jpy,is_recurring'),
     db.from('purchases').select('total_amount,currency,exchange_rate,shipping_cost,quarantine_cost,paypal_fee,other_cost,purchase_date'),
@@ -21,9 +21,11 @@ window.renderManagementDashboard = async function(view, db) {
   const currentRevenue=currentSales.reduce((a,s)=>a+(Number(s.total_amount)||0),0);
   const saleById=new Map(sales.map(s=>[s.id,s]));
   const itemById=new Map(items.map(i=>[i.id,i]));
-  let cogs=0, costedSaleItemIds=new Set();
-  allocations.forEach(a=>{const item=itemById.get(a.sale_item_id);const sale=item&&saleById.get(item.sale_id);if(sale&&sale.sold_at&&new Date(sale.sold_at)>=monthStart&&new Date(sale.sold_at)<nextMonth){cogs+=Number(a.line_cost_jpy)||0;costedSaleItemIds.add(item.id);}});
+  const allocQtyByItem=new Map(),allocCostByItem=new Map();
+  allocations.forEach(a=>{allocQtyByItem.set(a.sale_item_id,(allocQtyByItem.get(a.sale_item_id)||0)+(Number(a.quantity)||0));allocCostByItem.set(a.sale_item_id,(allocCostByItem.get(a.sale_item_id)||0)+(Number(a.line_cost_jpy)||0));});
   const currentItems=items.filter(i=>{const sale=saleById.get(i.sale_id);return sale&&sale.sold_at&&new Date(sale.sold_at)>=monthStart&&new Date(sale.sold_at)<nextMonth;});
+  const costedSaleItemIds=new Set(currentItems.filter(i=>(allocQtyByItem.get(i.id)||0)>=(Number(i.quantity)||0)).map(i=>i.id));
+  const cogs=currentItems.filter(i=>costedSaleItemIds.has(i.id)).reduce((sum,i)=>sum+(allocCostByItem.get(i.id)||0),0);
   const uncostedItems=currentItems.filter(i=>!costedSaleItemIds.has(i.id));
   const monthKey=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
   const currentOneOffs=expenses.filter(e=>e.expense_month && e.expense_month.slice(0,7)===monthKey && !e.is_recurring);
