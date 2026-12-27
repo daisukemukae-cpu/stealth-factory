@@ -285,7 +285,7 @@ REVOKE INSERT,UPDATE,DELETE ON public.sale_item_cost_allocations FROM authentica
 
 -- Convert each purchase item into a cost layer automatically in the same transaction.
 CREATE OR REPLACE FUNCTION public.sf_add_purchase_cost_layer()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE v_cost numeric(14,2); v_date timestamptz;
 BEGIN
  SELECT unit_landed_cost_jpy INTO v_cost FROM public.v_purchase_item_landed_cost WHERE purchase_item_id=NEW.id;
