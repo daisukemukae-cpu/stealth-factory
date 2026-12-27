@@ -30,7 +30,7 @@ window.renderManagementDashboard = async function(view, db) {
   const fixed=monthExpenses.reduce((a,e)=>a+(Number(e.amount_jpy)||0),0);
   const gross=currentRevenue-cogs, operating=gross-fixed, margin=currentRevenue>0?gross/currentRevenue:0;
   const breakeven=margin>0?fixed/margin:0;
-  const invested=purchases.reduce((a,p)=>a+(Number(p.total_amount)||0)*(p.currency==='JPY'?1:(Number(p.exchange_rate)||1))+(Number(p.shipping_cost)||0)+(Number(p.quarantine_cost)||0)+(Number(p.paypal_fee)||0)+(Number(p.quarantine_cost)||0),0);
+  const invested=purchases.reduce((a,p)=>a+(Number(p.total_amount)||0)*(p.currency==='JPY'?1:(Number(p.exchange_rate)||1))+(Number(p.shipping_cost)||0)+(Number(p.quarantine_cost)||0)+(Number(p.paypal_fee)||0),0);
   const salesByMonth=Array.from({length:6},(_,i)=>{const d=new Date(now.getFullYear(),now.getMonth()-5+i,1);const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');return {key,label:(d.getMonth()+1)+'月',value:sales.filter(s=>s.sold_at&&new Date(s.sold_at).getFullYear()===d.getFullYear()&&new Date(s.sold_at).getMonth()===d.getMonth()).reduce((a,s)=>a+(Number(s.total_amount)||0),0)};});
   const max=Math.max(1,...salesByMonth.map(x=>x.value));
   const weekdays=['日','月','火','水','木','金','土'].map((d,i)=>({label:d,value:currentSales.filter(s=>s.sold_at&&new Date(s.sold_at).getDay()===i).reduce((a,s)=>a+(Number(s.total_amount)||0),0)}));
