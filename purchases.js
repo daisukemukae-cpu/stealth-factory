@@ -8,9 +8,11 @@ window.renderPurchases = async function(view, db) {
   const yen=n=>'¥'+Math.round(Number(n)||0).toLocaleString('ja-JP');
   const fmt=n=>Number(n||0).toLocaleString('ja-JP');
   const rows=purchases.data||[], stock=products.data||[];
+  const today=new Date();
+  const localToday=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
   view.innerHTML=`<h2>仕入れ管理</h2>
     <section><h3>新しい仕入れロットを登録</h3>
-      <label>仕入れ日</label><input id="purchaseDate" type="date" value="${new Date().toISOString().slice(0,10)}">
+      <label>仕入れ日</label><input id="purchaseDate" type="date" value="${localToday}">
       <label>仕入れ先・ナーセリー</label><input id="purchaseSupplier" placeholder="例：9Specialty">
       <label>ロット番号（任意）</label><input id="purchaseCode" placeholder="例：2026-12-9S-01">
       <label>通貨</label><select id="purchaseCurrency"><option value="NTD">NTD 台湾ドル</option><option value="JPY">JPY 日本円</option><option value="USD">USD 米ドル</option></select>
@@ -50,7 +52,21 @@ window.renderPurchases = async function(view, db) {
   };
   $('addPurchaseLine').onclick=addLine;
   ['purchaseRate','purchaseShipping','purchaseQuarantine','purchasePaypal','purchaseOther','purchaseCurrency'].forEach(id=>$(id).addEventListener('input',recalc));
-  $('purchaseCurrency').onchange=()=>{if($('purchaseCurrency').value==='JPY')$('purchaseRate').value='1';recalc();};
+  let previousCurrency=$('purchaseCurrency').value;
+  let lastForeignRate=$('purchaseRate').value||'4.8';
+  $('purchaseCurrency').onchange=()=>{
+    const nextCurrency=$('purchaseCurrency').value;
+    if(nextCurrency==='JPY'){
+      if(previousCurrency!=='JPY')lastForeignRate=$('purchaseRate').value||lastForeignRate;
+      $('purchaseRate').value='1';
+    }else if(previousCurrency==='JPY'){
+      $('purchaseRate').value=lastForeignRate||'4.8';
+    }else{
+      lastForeignRate=$('purchaseRate').value||lastForeignRate;
+    }
+    previousCurrency=nextCurrency;
+    recalc();
+  };
   addLine();
   $('savePurchase').onclick=async()=>{
     const btn=$('savePurchase');btn.disabled=true;$('purchaseMsg').textContent='登録しています…';
