@@ -157,8 +157,16 @@ async function productsView(view) {
       <label>在庫数</label><input id="qty" type="number" min="0" step="1" value="${currentQty}" ${sold ? 'disabled' : ''}>
       <h3>仕入れ・原価情報</h3>
       <label>仕入れ金額</label><input id="purchaseAmount" type="number" min="0" step="0.01" value="${product?.purchase_amount ?? ''}">
-      <label>仕入れ通貨</label><select id="purchaseCurrency">${['JPY','NTD','USD','CNY','KRW','EUR'].map(c => `<option value="${c}" ${(product?.purchase_currency || 'JPY') === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
-      <label>為替レート（JPY換算）</label><input id="exchangeRate" type="number" min="0" step="0.0001" value="${product?.exchange_rate ?? 1}">
+      <label>仕入れ通貨</label><select id="purchaseCurrency">${[
+        ['JPY', 'JPY（日本円）'],
+        ['TWD', 'TWD（台湾ドル）'],
+        ['NTD', 'NTD（台湾ドル・旧表記／既存データ用）'],
+        ['USD', 'USD（米ドル）'],
+        ['CNY', 'CNY（中国人民元）'],
+        ['KRW', 'KRW（韓国ウォン）'],
+        ['EUR', 'EUR（ユーロ）']
+      ].map(([code, label]) => `<option value="${code}" ${(product?.purchase_currency || 'JPY') === code ? 'selected' : ''}>${label}</option>`).join('')}</select>
+      <label>為替レート（1通貨あたりの日本円）</label><input id="exchangeRate" type="number" min="0" step="0.0001" value="${product?.exchange_rate ?? 1}"><small class="muted">例：TWDなら「1台湾ドル＝何円か」を入力。JPYは自動的に1として計算します。</small>
       <label>送料（円）</label><input id="shippingCost" type="number" min="0" step="1" value="${product?.shipping_cost_jpy ?? 0}">
       <label>検疫費（円）</label><input id="quarantineCost" type="number" min="0" step="1" value="${product?.quarantine_cost_jpy ?? 0}">
       <label>その他費用（円）</label><input id="otherCost" type="number" min="0" step="1" value="${product?.other_cost_jpy ?? 0}">
