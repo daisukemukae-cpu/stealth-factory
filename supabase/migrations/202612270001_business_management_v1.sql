@@ -202,3 +202,42 @@ BEGIN
 END;
 $$;
 GRANT EXECUTE ON FUNCTION public.sf_create_purchase(jsonb,jsonb) TO authenticated;
+
+
+-- Restore a previously sold product as stock with an auditable movement.
+-- The caller must not directly set sold -> available without this RPC.
+CREATE OR REPLACE FUNCTION public.sf_restore_product_stock(
+  p_product_id uuid,
+  p_quantity integer
+) RETURNS integer
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+DECLARE
+  v_status text;
+  v_new_qty integer;
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.is_admin() THEN
+    RAISE EXCEPTION '管理者権限が必要です';
+  END IF;
+  IF p_quantity IS NULL OR p_quantity < 1 THEN
+    RAISE EXCEPTION '在庫に戻す数量は1以上で指定してください';
+  END IF;
+  SELECT status INTO v_status
+    FROM public.products WHERE id = p_product_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION '商品が見つかりません'; END IF;
+  UPDATE public.products
+    SET stock_quantity = stock_quantity + p_quantity,
+        status = 'available'
+    WHERE id = p_product_id
+    RETURNING stock_quantity INTO v_new_qty;
+  INSERT INTO public.inventory_movements
+    (product_id,movement_type,quantity_delta,unit_cost_jpy,reference_note)
+  VALUES
+    (p_product_id,'adjustment',p_quantity,0,
+     '売却済み商品を在庫へ復帰（数量 '||p_quantity::text||'）');
+  RETURN v_new_qty;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION public.sf_restore_product_stock(uuid,integer) TO authenticated;
