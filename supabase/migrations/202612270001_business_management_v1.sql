@@ -241,3 +241,143 @@ BEGIN
 END;
 $$;
 GRANT EXECUTE ON FUNCTION public.sf_restore_product_stock(uuid,integer) TO authenticated;
+
+
+-- FIFO cost layers and per-sale cost allocations.
+CREATE TABLE IF NOT EXISTS public.inventory_cost_layers (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ product_id uuid NOT NULL REFERENCES public.products(id) ON DELETE RESTRICT,
+ purchase_item_id uuid UNIQUE REFERENCES public.purchase_items(id) ON DELETE RESTRICT,
+ source_type text NOT NULL CHECK(source_type IN ('purchase','opening_balance','stock_restoration')),
+ source_ref uuid NOT NULL,
+ original_quantity integer NOT NULL CHECK(original_quantity>0),
+ remaining_quantity integer NOT NULL CHECK(remaining_quantity>=0 AND remaining_quantity<=original_quantity),
+ unit_cost_jpy numeric(14,2) NOT NULL CHECK(unit_cost_jpy>=0),
+ received_at timestamptz NOT NULL DEFAULT now(),
+ cost_basis text NOT NULL DEFAULT 'lot_allocated',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(source_type,source_ref)
+);
+CREATE INDEX IF NOT EXISTS inventory_cost_layers_fifo_idx
+ ON public.inventory_cost_layers(product_id,received_at,created_at,id) WHERE remaining_quantity>0;
+
+CREATE TABLE IF NOT EXISTS public.sale_item_cost_allocations (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ sale_item_id uuid NOT NULL REFERENCES public.sale_items(id) ON DELETE RESTRICT,
+ cost_layer_id uuid NOT NULL REFERENCES public.inventory_cost_layers(id) ON DELETE RESTRICT,
+ quantity integer NOT NULL CHECK(quantity>0),
+ unit_cost_jpy numeric(14,2) NOT NULL CHECK(unit_cost_jpy>=0),
+ line_cost_jpy numeric(14,2) NOT NULL CHECK(line_cost_jpy>=0),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sale_item_cost_allocations_item_idx ON public.sale_item_cost_allocations(sale_item_id);
+
+ALTER TABLE public.inventory_cost_layers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sale_item_cost_allocations ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS inventory_cost_layers_admin ON public.inventory_cost_layers;
+CREATE POLICY inventory_cost_layers_admin ON public.inventory_cost_layers FOR ALL TO authenticated
+ USING ((SELECT public.is_admin())) WITH CHECK ((SELECT public.is_admin()));
+DROP POLICY IF EXISTS sale_item_cost_allocations_admin ON public.sale_item_cost_allocations;
+CREATE POLICY sale_item_cost_allocations_admin ON public.sale_item_cost_allocations FOR ALL TO authenticated
+ USING ((SELECT public.is_admin())) WITH CHECK ((SELECT public.is_admin()));
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.inventory_cost_layers TO authenticated;
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.sale_item_cost_allocations TO authenticated;
+
+-- Convert each purchase item into a cost layer automatically in the same transaction.
+CREATE OR REPLACE FUNCTION public.sf_add_purchase_cost_layer()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE v_cost numeric(14,2); v_date timestamptz;
+BEGIN
+ SELECT unit_landed_cost_jpy INTO v_cost FROM public.v_purchase_item_landed_cost WHERE purchase_item_id=NEW.id;
+ SELECT COALESCE(purchase_date::timestamptz,now()) INTO v_date FROM public.purchases WHERE id=NEW.purchase_id;
+ INSERT INTO public.inventory_cost_layers
+  (product_id,purchase_item_id,source_type,source_ref,original_quantity,remaining_quantity,unit_cost_jpy,received_at,cost_basis)
+ VALUES(NEW.product_id,NEW.id,'purchase',NEW.id,NEW.quantity,NEW.quantity,COALESCE(v_cost,0),COALESCE(v_date,now()),'lot_allocated');
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS purchase_item_cost_layer_after_insert ON public.purchase_items;
+CREATE TRIGGER purchase_item_cost_layer_after_insert AFTER INSERT ON public.purchase_items
+ FOR EACH ROW EXECUTE FUNCTION public.sf_add_purchase_cost_layer();
+
+-- Seed current unsold stock as opening layers once. Unknown legacy cost remains explicitly flagged.
+INSERT INTO public.inventory_cost_layers
+ (product_id,source_type,source_ref,original_quantity,remaining_quantity,unit_cost_jpy,received_at,cost_basis)
+SELECT p.id,'opening_balance',p.id,p.stock_quantity,p.stock_quantity,
+ round(COALESCE(p.purchase_amount,0) *
+   CASE WHEN upper(COALESCE(p.purchase_currency,'JPY'))='JPY' THEN 1 ELSE COALESCE(p.exchange_rate,1) END *
+   (1+CASE WHEN COALESCE(p.paypal_fee_rate,0)>1 THEN p.paypal_fee_rate/100 ELSE COALESCE(p.paypal_fee_rate,0) END)
+   +COALESCE(p.shipping_cost_jpy,0)+COALESCE(p.quarantine_cost_jpy,0)+COALESCE(p.other_cost_jpy,0),2),
+ COALESCE(p.purchase_date::timestamptz,p.created_at,now()),
+ CASE WHEN p.purchase_amount IS NULL THEN 'legacy_cost_unknown' ELSE 'legacy_product_master_estimate' END
+FROM public.products p WHERE p.stock_quantity>0 AND p.status<>'sold'
+ON CONFLICT(source_type,source_ref) DO NOTHING;
+
+-- Replace sales RPC with an atomic FIFO-consuming implementation.
+CREATE OR REPLACE FUNCTION public.sf_register_sale(
+ p_product_id uuid,p_quantity integer,p_unit_price numeric,p_channel text,
+ p_customer_id uuid DEFAULT NULL,p_notes text DEFAULT NULL
+) RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
+DECLARE
+ v_stock integer; v_status text; v_sale uuid; v_sale_item uuid; v_left integer;
+ v_take integer; v_layer record; v_cost numeric(14,2):=0;
+BEGIN
+ IF auth.uid() IS NULL OR NOT public.is_admin() THEN RAISE EXCEPTION '管理者権限が必要です'; END IF;
+ IF p_product_id IS NULL OR p_quantity IS NULL OR p_quantity<1 OR p_unit_price IS NULL OR p_unit_price<0
+   OR p_channel IS NULL OR p_channel NOT IN('store','event','dm') THEN RAISE EXCEPTION '販売内容が不正です'; END IF;
+ SELECT stock_quantity,status INTO v_stock,v_status FROM public.products WHERE id=p_product_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION '商品が見つかりません'; END IF;
+ IF v_status='sold' OR COALESCE(v_stock,0)<p_quantity THEN RAISE EXCEPTION '在庫数が不足しています'; END IF;
+ INSERT INTO public.sales(customer_id,sales_channel,total_amount,sold_at,created_by,notes)
+ VALUES(p_customer_id,p_channel,p_quantity*p_unit_price,now(),auth.uid(),p_notes) RETURNING id INTO v_sale;
+ INSERT INTO public.sale_items(sale_id,product_id,quantity,unit_price)
+ VALUES(v_sale,p_product_id,p_quantity,p_unit_price) RETURNING id INTO v_sale_item;
+ v_left:=p_quantity;
+ FOR v_layer IN SELECT id,remaining_quantity,unit_cost_jpy FROM public.inventory_cost_layers
+  WHERE product_id=p_product_id AND remaining_quantity>0 ORDER BY received_at,created_at,id FOR UPDATE
+ LOOP
+  EXIT WHEN v_left=0;
+  v_take:=LEAST(v_left,v_layer.remaining_quantity);
+  UPDATE public.inventory_cost_layers SET remaining_quantity=remaining_quantity-v_take WHERE id=v_layer.id;
+  INSERT INTO public.sale_item_cost_allocations(sale_item_id,cost_layer_id,quantity,unit_cost_jpy,line_cost_jpy)
+  VALUES(v_sale_item,v_layer.id,v_take,v_layer.unit_cost_jpy,round(v_take*v_layer.unit_cost_jpy,2));
+  v_cost:=v_cost+round(v_take*v_layer.unit_cost_jpy,2); v_left:=v_left-v_take;
+ END LOOP;
+ IF v_left>0 THEN RAISE EXCEPTION '原価ロットが不足しています。在庫と原価ロットの数量を確認してください'; END IF;
+ UPDATE public.products SET stock_quantity=v_stock-p_quantity,
+  status=CASE WHEN v_stock-p_quantity=0 THEN 'sold' ELSE 'available' END WHERE id=p_product_id;
+ INSERT INTO public.inventory_movements(product_id,movement_type,quantity_delta,unit_cost_jpy,reference_note,sale_id)
+ VALUES(p_product_id,'sale',-p_quantity,round(v_cost/p_quantity,2),'FIFO売上原価を確定',v_sale);
+ RETURN v_sale;
+END $$;
+REVOKE EXECUTE ON FUNCTION public.sf_register_sale(uuid,integer,numeric,text,uuid,text) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.sf_register_sale(uuid,integer,numeric,text,uuid,text) TO authenticated;
+
+-- Only a SOLD item with zero stock can be restored, once. The restoration creates a new
+-- layer so subsequent sales still have a cost basis and repeated requests cannot duplicate stock.
+CREATE OR REPLACE FUNCTION public.sf_restore_product_stock(p_product_id uuid,p_quantity integer)
+RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
+DECLARE v_status text; v_stock integer; v_new integer; v_cost numeric(14,2); v_fee numeric; v_move uuid;
+BEGIN
+ IF auth.uid() IS NULL OR NOT public.is_admin() THEN RAISE EXCEPTION '管理者権限が必要です'; END IF;
+ IF p_quantity IS NULL OR p_quantity<1 THEN RAISE EXCEPTION '在庫に戻す数量は1以上で指定してください'; END IF;
+ SELECT status,stock_quantity INTO v_status,v_stock FROM public.products WHERE id=p_product_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION '商品が見つかりません'; END IF;
+ IF v_status<>'sold' OR COALESCE(v_stock,0)<>0 THEN RAISE EXCEPTION '在庫復帰できるのは在庫0の売却済み商品だけです'; END IF;
+ SELECT CASE WHEN COALESCE(paypal_fee_rate,0)>1 THEN paypal_fee_rate/100 ELSE COALESCE(paypal_fee_rate,0) END
+ INTO v_fee FROM public.products WHERE id=p_product_id;
+ SELECT round(COALESCE(purchase_amount,0)*
+   CASE WHEN upper(COALESCE(purchase_currency,'JPY'))='JPY' THEN 1 ELSE COALESCE(exchange_rate,1) END*
+   (1+COALESCE(v_fee,0))+COALESCE(shipping_cost_jpy,0)+COALESCE(quarantine_cost_jpy,0)+COALESCE(other_cost_jpy,0),2)
+ INTO v_cost FROM public.products WHERE id=p_product_id;
+ INSERT INTO public.inventory_movements(product_id,movement_type,quantity_delta,unit_cost_jpy,reference_note)
+ VALUES(p_product_id,'adjustment',p_quantity,COALESCE(v_cost,0),'売却済み商品を在庫へ復帰') RETURNING id INTO v_move;
+ INSERT INTO public.inventory_cost_layers(product_id,source_type,source_ref,original_quantity,remaining_quantity,unit_cost_jpy,cost_basis)
+ VALUES(p_product_id,'stock_restoration',v_move,p_quantity,p_quantity,COALESCE(v_cost,0),
+  CASE WHEN COALESCE(v_cost,0)=0 THEN 'legacy_cost_unknown' ELSE 'product_master_estimate' END);
+ UPDATE public.products SET stock_quantity=p_quantity,status='available' WHERE id=p_product_id RETURNING stock_quantity INTO v_new;
+ RETURN v_new;
+END $$;
+REVOKE EXECUTE ON FUNCTION public.sf_restore_product_stock(uuid,integer) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.sf_restore_product_stock(uuid,integer) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.sf_create_purchase(jsonb,jsonb) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.sf_create_purchase(jsonb,jsonb) TO authenticated;
