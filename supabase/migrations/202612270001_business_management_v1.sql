@@ -381,3 +381,12 @@ REVOKE EXECUTE ON FUNCTION public.sf_restore_product_stock(uuid,integer) FROM PU
 GRANT EXECUTE ON FUNCTION public.sf_restore_product_stock(uuid,integer) TO authenticated;
 REVOKE EXECUTE ON FUNCTION public.sf_create_purchase(jsonb,jsonb) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.sf_create_purchase(jsonb,jsonb) TO authenticated;
+
+
+-- Close unintended public execution paths discovered in the live security audit.
+-- is_admin remains callable by authenticated users for existing RLS policies.
+REVOKE EXECUTE ON FUNCTION public.is_admin() FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
+-- This function is invoked by the auth trigger, not directly through the Data API.
+REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC,anon,authenticated;
+REVOKE EXECUTE ON FUNCTION public.sf_add_purchase_cost_layer() FROM PUBLIC,anon,authenticated;
