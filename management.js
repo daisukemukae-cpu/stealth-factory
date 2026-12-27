@@ -6,7 +6,7 @@ window.renderManagementDashboard = async function(view, db) {
     db.from('sales').select('id,total_amount,sales_channel,sold_at'),
     db.from('sale_items').select('id,sale_id,product_id,quantity,unit_price'),
     db.from('sale_item_cost_allocations').select('sale_item_id,line_cost_jpy'),
-    db.from('sale_cash_transactions').select('sale_id,transaction_type,amount_jpy,transaction_date,payment_method'),
+    db.from('sale_cash_transactions').select('sale_id,transaction_type,amount_jpy,fee_jpy,transaction_date,payment_method'),
     db.from('operating_expenses').select('expense_month,category,description,amount_jpy,is_recurring'),
     db.from('purchases').select('total_amount,currency,exchange_rate,shipping_cost,quarantine_cost,paypal_fee,other_cost,purchase_date'),
     db.from('v_sale_cash_balance').select('sale_id,total_amount,paid_amount,refunded_amount,net_received,outstanding_amount')
@@ -36,7 +36,7 @@ window.renderManagementDashboard = async function(view, db) {
   const breakeven=margin>0?fixed/margin:0;
   const invested=purchases.reduce((a,p)=>a+(Number(p.total_amount)||0)*(p.currency==='JPY'?1:(Number(p.exchange_rate)||1))+(Number(p.shipping_cost)||0)+(Number(p.quarantine_cost)||0)+(Number(p.paypal_fee)||0)+(Number(p.other_cost)||0),0);
   const outstanding=balances.reduce((a,b)=>a+(Number(b.outstanding_amount)||0),0);
-  const netCollected=cash.filter(t=>t.transaction_date&&t.transaction_date.slice(0,7)===monthKey).reduce((a,t)=>a+(t.transaction_type==='refund'?-1:1)*(Number(t.amount_jpy)||0),0);
+  const netCollected=cash.filter(t=>t.transaction_date&&t.transaction_date.slice(0,7)===monthKey).reduce((a,t)=>a+(t.transaction_type==='refund'?-1:1)*(Number(t.amount_jpy)||0)-(t.transaction_type==='payment'?(Number(t.fee_jpy)||0):0),0);
   const balanceBySale=new Map(balances.map(b=>[b.sale_id,b]));
   const salesByMonth=Array.from({length:6},(_,i)=>{const d=new Date(now.getFullYear(),now.getMonth()-5+i,1);const key=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');return {key,label:(d.getMonth()+1)+'月',value:sales.filter(s=>s.sold_at&&new Date(s.sold_at).getFullYear()===d.getFullYear()&&new Date(s.sold_at).getMonth()===d.getMonth()).reduce((a,s)=>a+(Number(s.total_amount)||0),0)};});
   const max=Math.max(1,...salesByMonth.map(x=>x.value));
@@ -62,12 +62,13 @@ window.renderManagementDashboard = async function(view, db) {
       <label>対象売上</label><select id="cashSale"><option value="">売上を選択</option>${sales.slice().sort((a,b)=>String(b.sold_at).localeCompare(String(a.sold_at))).map(x=>{const b=balanceBySale.get(x.id);return `<option value="${esc(x.id)}">${new Date(x.sold_at).toLocaleDateString('ja-JP')} / ${esc(x.sales_channel)} / ${yen(x.total_amount)}（未回収 ${yen(b?.outstanding_amount??x.total_amount)}）</option>`}).join('')}</select>
       <label>処理</label><select id="cashType"><option value="payment">入金</option><option value="refund">返金</option></select>
       <label>金額（円）</label><input id="cashAmount" type="number" min="1" step="1" placeholder="入金・返金額">
+      <label>決済手数料（円）</label><input id="cashFee" type="number" min="0" step="1" value="0">
       <label>決済方法</label><select id="cashMethod"><option value="cash">現金</option><option value="bank_transfer">銀行振込</option><option value="credit_card">クレジットカード</option><option value="paypal">PayPal</option><option value="qr">QR決済</option><option value="other">その他</option></select>
       <label>日付</label><input id="cashDate" type="date" value="${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}">
       <label>メモ</label><input id="cashNotes" placeholder="振込名義・返金理由など">
       <button id="saveCash">入金・返金を記録</button><p id="cashMsg" class="muted"></p>
     </section>
-    <section><h3>売上別の回収状況</h3>${sales.slice().sort((a,b)=>String(b.sold_at).localeCompare(String(a.sold_at))).map(x=>{const b=balanceBySale.get(x.id);return `<div class="item"><div><b>${esc(x.sales_channel||'売上')} ・ ${x.sold_at?new Date(x.sold_at).toLocaleDateString('ja-JP'):''}</b><small>売上 ${yen(x.total_amount)} / 入金 ${yen(b?.net_received||0)} / 未回収 ${yen(b?.outstanding_amount??x.total_amount)}</small></div><b>${yen(b?.outstanding_amount??x.total_amount)}</b></div>`}).join('')||'<p class="muted">売上がありません。</p>'}</section>
+    <section><h3>売上別の回収状況</h3>${sales.slice().sort((a,b)=>String(b.sold_at).localeCompare(String(a.sold_at))).map(x=>{const b=balanceBySale.get(x.id);return `<div class="item"><div><b>${esc(x.sales_channel||'売上')} ・ ${x.sold_at?new Date(x.sold_at).toLocaleDateString('ja-JP'):''}</b><small>売上 ${yen(x.total_amount)} / 入金 ${yen(b?.net_received||0)} / 決済手数料 ${yen(b?.fees_paid||0)} / 未回収 ${yen(b?.outstanding_amount??x.total_amount)}</small></div><b>${yen(b?.outstanding_amount??x.total_amount)}</b></div>`}).join('')||'<p class="muted">売上がありません。</p>'}</section>
     <section><h3>経費を登録</h3>
       <label>対象月</label><input id="expenseMonth" type="month" value="${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}">
       <label>費目</label><select id="expenseCategory"><option value="rent">家賃</option><option value="payroll">人件費</option><option value="utilities">水道光熱費</option><option value="marketing">広告・販促</option><option value="supplies">備品・資材</option><option value="travel">交通・出張</option><option value="tax">税金</option><option value="other">その他</option></select>
@@ -80,7 +81,7 @@ window.renderManagementDashboard = async function(view, db) {
   $('saveCash').onclick=async()=>{
     const saleId=$('cashSale').value,type=$('cashType').value,amount=Number($('cashAmount').value),method=$('cashMethod').value,date=$('cashDate').value;
     if(!saleId||!Number.isFinite(amount)||amount<=0||!date){$('cashMsg').textContent='売上・金額・日付を確認してください';return;}
-    const result=await db.rpc('sf_record_sale_cash_transaction',{p_sale_id:saleId,p_type:type,p_amount_jpy:amount,p_method:method,p_date:date,p_notes:$('cashNotes').value.trim()||null});
+    const result=await db.rpc('sf_record_sale_cash_transaction',{p_sale_id:saleId,p_type:type,p_amount_jpy:amount,p_method:method,p_date:date,p_notes:$('cashNotes').value.trim()||null,p_fee_jpy:Number($('cashFee').value)||0});
     if(result.error){$('cashMsg').textContent='登録エラー: '+result.error.message;return;}
     await window.renderManagementDashboard(view,db);
   };
