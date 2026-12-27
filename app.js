@@ -159,7 +159,7 @@ async function productsView(view) {
       <label>名称</label><input id="name" value="${esc(product?.name || '')}" required>
       <label>品種</label><input id="variety" value="${esc(product?.variety || '')}">
       <label>血統</label><input id="lineage" value="${esc(product?.lineage || '')}">
-      <label>在庫数</label><input id="qty" type="number" min="0" step="1" value="${currentQty}" ${sold ? 'disabled' : ''}>
+      <label>${sold ? "在庫復帰数量" : "在庫数"}</label><input id="qty" type="number" min="0" step="1" value="${currentQty}"><small class="muted">${sold ? "売却済み商品を在庫へ戻す数量を入力してください。" : "現在の在庫数を入力してください。"}</small>
       <h3>仕入れ・原価情報</h3>
       <label>仕入れ金額</label><input id="purchaseAmount" type="number" min="0" step="0.01" value="${product?.purchase_amount ?? ''}">
       <label>仕入れ通貨</label><select id="purchaseCurrency">${[
