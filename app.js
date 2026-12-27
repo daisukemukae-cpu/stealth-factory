@@ -218,7 +218,8 @@ async function productsView(view) {
         const price = Number($('price').value);
         const requestedStatus = $('status').value;
         const isNewSale = Boolean(product && requestedStatus === 'sold' && product.status !== 'sold');
-        const isRestore = Boolean(product && product.status === 'sold' && requestedStatus !== 'sold');
+        const isRestore = Boolean(product && product.status === 'sold' && requestedStatus === 'available');
+        if (product && product.status === 'sold' && requestedStatus === 'reserved') throw new Error('売却済み商品は、いったん販売可能として在庫に戻してから取り置きにしてください');
         if (!name) throw new Error('商品名を入力してください');
         if (!product && requestedStatus === 'sold') throw new Error('新規商品は先に販売可能として登録し、SALESから販売登録してください');
         if (!Number.isInteger(qty) || qty < 0 || !Number.isFinite(price) || price < 0) throw new Error('在庫数・販売価格を確認してください');
@@ -301,9 +302,9 @@ async function productsView(view) {
 
   $('add').onclick = () => openForm();
   list.addEventListener('click', (event) => {
-    const button = event.target.closest('.edit');
-    if (!button) return;
-    const product = data.find(p => String(p.id) === button.dataset.id);
+    const target = event.target.closest('[data-product-id]');
+    if (!target) return;
+    const product = data.find(p => String(p.id) === target.dataset.productId);
     if (product) openForm(product);
   });
   drawList();
