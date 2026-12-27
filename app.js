@@ -269,9 +269,12 @@ async function productsView(view) {
         };
         if (isNewSale || isRestore) record.stock_quantity = Number(product.stock_quantity);
         const saved = product
-          ? await db.from('products').update(record).eq('id', product.id)
-          : await db.from('products').insert(record);
+          ? await db.from('products').update(record).eq('id', product.id).select('id').maybeSingle()
+          : await db.from('products').insert(record).select('id').single();
         if (saved.error) throw saved.error;
+        if (!saved.data?.id) {
+          throw new Error('商品を更新できませんでした。対象商品が存在しないか、更新権限がありません。データは再読み込みして確認してください。');
+        }
 
         if (isRestore) {
           const restored = await db.rpc('sf_restore_product_stock', { p_product_id: product.id, p_quantity: qty });
