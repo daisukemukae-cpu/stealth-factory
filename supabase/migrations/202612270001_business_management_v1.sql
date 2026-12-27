@@ -135,14 +135,25 @@ BEGIN
   IF auth.uid() IS NULL OR NOT public.is_admin() THEN
     RAISE EXCEPTION '管理者権限が必要です';
   END IF;
+  IF p_header IS NULL OR jsonb_typeof(p_header) <> 'object' THEN
+    RAISE EXCEPTION '仕入れヘッダーが不正です';
+  END IF;
+  IF COALESCE(NULLIF(p_header->>'currency',''),'NTD') NOT IN ('NTD','JPY','USD')
+     OR COALESCE((p_header->>'exchange_rate')::numeric,0) <= 0 THEN
+    RAISE EXCEPTION '通貨または為替レートが不正です';
+  END IF;
   IF jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
     RAISE EXCEPTION '仕入れ商品を1件以上指定してください';
+  END IF;
+  IF (SELECT count(*) FROM jsonb_array_elements(p_items)) <>
+     (SELECT count(DISTINCT value->>'product_id') FROM jsonb_array_elements(p_items)) THEN
+    RAISE EXCEPTION '同じ商品を複数行に分けず、数量をまとめてください';
   END IF;
   FOR v_item IN SELECT value FROM jsonb_array_elements(p_items)
   LOOP
     v_qty := (v_item->>'quantity')::integer;
     v_amount := (v_item->>'unit_purchase_amount')::numeric;
-    IF v_qty < 1 OR v_amount < 0 THEN
+    IF v_qty IS NULL OR v_qty < 1 OR v_amount IS NULL OR v_amount < 0 THEN
       RAISE EXCEPTION '数量または仕入れ金額が不正です';
     END IF;
     v_total_base := v_total_base + v_qty * v_amount;
