@@ -68,6 +68,10 @@ async function render() {
   const view = $('view');
   view.innerHTML = '<p>LOADING...</p>';
   if (tab === 'dashboard') {
+    if (window.renderManagementDashboard) {
+      await window.renderManagementDashboard(view, db);
+      return;
+    }
     const [productsResult, salesResult] = await Promise.all([
       db.from('products').select('id,status,stock_quantity'),
       db.from('sales').select('total_amount,sales_channel')
