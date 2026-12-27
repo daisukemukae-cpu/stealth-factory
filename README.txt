@@ -1,23 +1,24 @@
-STEALTH FACTORY v4.2
+STEALTH FACTORY v4.4
 
 今回の修正:
-- 商品写真最大3枚（ライブラリ複数選択 + カメラ撮影）
-- 商品一覧に最大3枚表示
-- 参考親株/直親株の区分と親株画像
-- 商品と顧客の紐付け
-- 顧客編集
-- 売上登録は sf_register_sale() のDBトランザクションで実行
-- SOLD登録時の在庫数0を事前に拒否
-- Storage bucket / policies を再実行可能なSQLで準備
-- キャッシュキー v6
+- 売却処理は sf_register_sale() のみが在庫数・売却ステータスを変更するよう整理
+- 商品編集で先に sold / stock_quantity を書き込んでから売上登録する不整合を修正
+- 売却時の販売先（店舗 / イベント / DM）をRPCへ渡し、SALESで販売先別集計
+- 顧客のInstagram IDとURLを保存し、クリックでInstagramを開く
+- 既存の仕入れ関連カラム（purchase_amount, purchase_currency, exchange_rate, shipping_cost_jpy, quarantine_cost_jpy, other_cost_jpy, paypal_fee_rate）を使用
+- INVENTORYに仕入原価合計と見込利益を表示
+- 売却済み商品の表示在庫を0に統一
+- v4.4用のSQLは再実行可能。既存の売上・顧客・商品を削除しない
 
-更新:
-1. Supabase SQL Editorで MIGRATION_V4.sql を実行（再実行可能）
-2. ZIP内の6ファイルをGitHubリポジトリ直下へ上書き
-3. https://daisukemukae-cpu.github.io/stealth-factory/?v=6 を開く
+適用順:
+1. Supabase SQL Editorで MIGRATION_V4.sql を1回実行
+2. ZIP内のファイルをGitHubリポジトリ直下へ上書き
+3. https://daisukemukae-cpu.github.io/stealth-factory/?v=8 を開く
 
-注意:
-- SQLは既存データを削除しません。
-- すでにSOLDの過去商品を売上に自動登録しません。販売日/価格が不明なまま売上を捏造しないためです。
-- product-images は公開読み取り設定です。画像URLを知る人は閲覧できます。個人情報や非公開画像は登録しないでください。
-- 本ZIPの静的検査だけでは、実SupabaseのRLS・実アカウント・iPhone Safari/カメラ動作の実機検証は完了できません。SQL実行後の実機テストが必要です。
+重要:
+- 仕入原価 = 仕入金額×為替レート + PayPal手数料 + 送料 + 検疫費 + その他費用
+- PayPal手数料率は入力画面でパーセント（例: 5）として入力し、DBには0.05で保存
+- 商品編集画面から「売却済み」に変更した場合は、その商品に残っている在庫全数を売却登録する
+- 一部数量だけ売る場合はSALESタブのADD SALEから登録する
+- 移行SQLは status='sold' かつ stock_quantity>0 の商品を0に補正する。売上履歴は追加・削除しない
+- SQL/JavaScriptの静的検査は実施するが、実Supabase・GitHub Pages・iPhone Safariでの実機動作は、適用後の確認が必要
