@@ -285,7 +285,7 @@ REVOKE INSERT,UPDATE,DELETE ON public.sale_item_cost_allocations FROM authentica
 
 -- Convert each purchase item into a cost layer automatically in the same transaction.
 CREATE OR REPLACE FUNCTION public.sf_add_purchase_cost_layer()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $
 DECLARE v_cost numeric(14,2); v_date timestamptz;
 BEGIN
  SELECT unit_landed_cost_jpy INTO v_cost FROM public.v_purchase_item_landed_cost WHERE purchase_item_id=NEW.id;
@@ -316,7 +316,7 @@ ON CONFLICT(source_type,source_ref) DO NOTHING;
 CREATE OR REPLACE FUNCTION public.sf_register_sale(
  p_product_id uuid,p_quantity integer,p_unit_price numeric,p_channel text,
  p_customer_id uuid DEFAULT NULL,p_notes text DEFAULT NULL
-) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE
  v_stock integer; v_status text; v_sale uuid; v_sale_item uuid; v_left integer;
  v_take integer; v_layer record; v_cost numeric(14,2):=0;
@@ -355,7 +355,7 @@ GRANT EXECUTE ON FUNCTION public.sf_register_sale(uuid,integer,numeric,text,uuid
 -- Only a SOLD item with zero stock can be restored, once. The restoration creates a new
 -- layer so subsequent sales still have a cost basis and repeated requests cannot duplicate stock.
 CREATE OR REPLACE FUNCTION public.sf_restore_product_stock(p_product_id uuid,p_quantity integer)
-RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE v_status text; v_stock integer; v_new integer; v_cost numeric(14,2); v_fee numeric; v_move uuid;
 BEGIN
  IF auth.uid() IS NULL THEN RAISE EXCEPTION 'ログインが必要です'; END IF;
@@ -418,7 +418,7 @@ REVOKE INSERT,UPDATE,DELETE ON public.sale_cash_transactions FROM authenticated;
 CREATE OR REPLACE FUNCTION public.sf_record_sale_cash_transaction(
  p_sale_id uuid,p_type text,p_amount_jpy numeric,p_method text,
  p_date date DEFAULT CURRENT_DATE,p_reference text DEFAULT NULL,p_notes text DEFAULT NULL,p_fee_jpy numeric DEFAULT 0
-) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
+) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE v_total numeric(14,2); v_paid numeric(14,2); v_refunded numeric(14,2); v_id uuid;
 BEGIN
  IF auth.uid() IS NULL THEN RAISE EXCEPTION 'ログインが必要です'; END IF;
