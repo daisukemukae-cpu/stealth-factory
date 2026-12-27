@@ -398,6 +398,7 @@ CREATE TABLE IF NOT EXISTS public.sale_cash_transactions (
  sale_id uuid NOT NULL REFERENCES public.sales(id) ON DELETE RESTRICT,
  transaction_type text NOT NULL CHECK(transaction_type IN ('payment','refund')),
  amount_jpy numeric(14,2) NOT NULL CHECK(amount_jpy>0),
+ fee_jpy numeric(14,2) NOT NULL DEFAULT 0 CHECK(fee_jpy>=0),
  payment_method text NOT NULL CHECK(payment_method IN ('cash','bank_transfer','credit_card','paypal','qr','other')),
  transaction_date date NOT NULL DEFAULT CURRENT_DATE,
  reference text,
@@ -417,12 +418,13 @@ REVOKE UPDATE,DELETE ON public.sale_cash_transactions FROM authenticated;
 
 CREATE OR REPLACE FUNCTION public.sf_record_sale_cash_transaction(
  p_sale_id uuid,p_type text,p_amount_jpy numeric,p_method text,
- p_date date DEFAULT CURRENT_DATE,p_reference text DEFAULT NULL,p_notes text DEFAULT NULL
+ p_date date DEFAULT CURRENT_DATE,p_reference text DEFAULT NULL,p_notes text DEFAULT NULL,p_fee_jpy numeric DEFAULT 0
 ) RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
 DECLARE v_total numeric(14,2); v_paid numeric(14,2); v_refunded numeric(14,2); v_id uuid;
 BEGIN
  IF auth.uid() IS NULL OR NOT public.is_admin() THEN RAISE EXCEPTION '管理者権限が必要です'; END IF;
  IF p_sale_id IS NULL OR p_type NOT IN ('payment','refund') OR p_amount_jpy IS NULL OR p_amount_jpy<=0
+   OR p_fee_jpy IS NULL OR p_fee_jpy<0 OR (p_type='refund' AND p_fee_jpy<>0)
    OR p_method NOT IN ('cash','bank_transfer','credit_card','paypal','qr','other') OR p_date IS NULL THEN
   RAISE EXCEPTION '入金・返金内容が不正です';
  END IF;
@@ -437,13 +439,13 @@ BEGIN
  IF p_type='refund' AND p_amount_jpy>v_paid-v_refunded THEN
   RAISE EXCEPTION '返金額が実入金残額を超えています';
  END IF;
- INSERT INTO public.sale_cash_transactions(sale_id,transaction_type,amount_jpy,payment_method,transaction_date,reference,notes,created_by)
- VALUES(p_sale_id,p_type,p_amount_jpy,p_method,p_date,p_reference,p_notes,auth.uid())
+ INSERT INTO public.sale_cash_transactions(sale_id,transaction_type,amount_jpy,fee_jpy,payment_method,transaction_date,reference,notes,created_by)
+ VALUES(p_sale_id,p_type,p_amount_jpy,p_fee_jpy,p_method,p_date,p_reference,p_notes,auth.uid())
  RETURNING id INTO v_id;
  RETURN v_id;
 END $$;
-REVOKE EXECUTE ON FUNCTION public.sf_record_sale_cash_transaction(uuid,text,numeric,text,date,text,text) FROM PUBLIC,anon;
-GRANT EXECUTE ON FUNCTION public.sf_record_sale_cash_transaction(uuid,text,numeric,text,date,text,text) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.sf_record_sale_cash_transaction(uuid,text,numeric,text,date,text,text,numeric) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.sf_record_sale_cash_transaction(uuid,text,numeric,text,date,text,text,numeric) TO authenticated;
 
 CREATE OR REPLACE VIEW public.v_sale_cash_balance WITH (security_invoker=true) AS
 SELECT s.id AS sale_id,s.total_amount,
