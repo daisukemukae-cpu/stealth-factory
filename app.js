@@ -27,22 +27,53 @@ function connect() {
 if (localStorage.sfurl && localStorage.sfkey) {
   $('url').value = localStorage.sfurl;
   $('key').value = localStorage.sfkey;
-  db = supabase.createClient(localStorage.sfurl, localStorage.sfkey);
+  db = supabase.createClient(localStorage.sfurl, localStorage.sfkey, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+  });
   show('auth');
 } else show('connect');
 
 $('save').onclick = connect;
 $('signin').onclick = async () => {
-  const { data, error } = await db.auth.signInWithPassword({
-    email: $('email').value,
-    password: $('password').value
-  });
-  if (error) { $('authmsg').textContent = error.message; return; }
-  show('main');
-  $('who').textContent = data.user.email;
-  await render();
+  const button = $('signin');
+  button.disabled = true;
+  $('authmsg').textContent = '認証中...';
+  try {
+    if (!db) throw new Error('先にSupabase接続情報を保存してください');
+    const { data, error } = await db.auth.signInWithPassword({
+      email: $('email').value.trim(),
+      password: $('password').value
+    });
+    if (error) throw error;
+    if (!data.user) throw new Error('ログインユーザーを確認できませんでした');
+    show('main');
+    $('who').textContent = data.user.email || '';
+    $('authmsg').textContent = '';
+    await render();
+  } catch (error) {
+    $('authmsg').textContent = 'ログインエラー: ' + (error.message || error);
+  } finally {
+    button.disabled = false;
+  }
 };
-$('logout').onclick = async () => { await db.auth.signOut(); show('auth'); };
+$('logout').onclick = async () => {
+  if (db) await db.auth.signOut();
+  show('auth');
+};
+if (db) {
+  db.auth.getSession().then(async ({data, error}) => {
+    if (error) { $('authmsg').textContent = 'セッション確認エラー: ' + error.message; return; }
+    const session = data?.session;
+    if (session?.user) {
+      show('main');
+      $('who').textContent = session.user.email || '';
+      await render();
+    } else show('auth');
+  }).catch(error => { $('authmsg').textContent = '認証状態を確認できません: ' + (error.message || error); });
+  db.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT' || !session) show('auth');
+  });
+}
 document.querySelectorAll('nav button').forEach((button) => {
   button.onclick = () => { tab = button.dataset.tab; render(); };
 });
@@ -68,6 +99,10 @@ async function render() {
   const view = $('view');
   view.innerHTML = '<p>LOADING...</p>';
   if (tab === 'dashboard') {
+    if (window.renderManagementDashboard) {
+      await window.renderManagementDashboard(view, db);
+      return;
+    }
     const [productsResult, salesResult] = await Promise.all([
       db.from('products').select('id,status,stock_quantity'),
       db.from('sales').select('total_amount,sales_channel')
@@ -88,6 +123,7 @@ async function render() {
     </div>`;
   } else if (tab === 'products') await productsView(view);
   else if (tab === 'customers') await customersView(view);
+  else if (tab === 'purchases') { if (window.renderPurchases) await window.renderPurchases(view, db); else view.textContent='仕入れ画面を読み込めません'; }
   else await salesView(view);
 }
 
@@ -123,7 +159,7 @@ async function productsView(view) {
       const cost = landedCost(p);
       const profit = profitFor(p);
       const stock = p.status === 'sold' ? 0 : Math.max(0, Number(p.stock_quantity) || 0);
-      return `<article class="item inventory">
+      return `<article class="item inventory" data-product-id="${esc(p.id)}" role="button" tabindex="0" aria-label="${esc(p.name)}を編集">
         <div class="product-photos">${images.slice(0, 3).map(url => `<img src="${esc(url)}" alt="${esc(p.name)}">`).join('') || '<span>NO IMAGE</span>'}</div>
         <div class="product-info">
           <b>${esc(p.product_code)} ${esc(p.name)}</b>
@@ -133,7 +169,7 @@ async function productsView(view) {
           <small>仕入原価 ${yen(cost)}</small>
           <small>見込利益 ${yen(profit)}</small>
           <small>${esc(p.parent_type || '親株情報なし')} ${p.customer_id ? '・顧客紐付け済' : ''}</small>
-          <button class="edit" data-id="${esc(p.id)}">EDIT / 修正</button>
+          <button class="edit" type="button">EDIT / 修正</button>
         </div>
       </article>`;
     }).join('') || '在庫なし';
@@ -154,7 +190,7 @@ async function productsView(view) {
       <label>名称</label><input id="name" value="${esc(product?.name || '')}" required>
       <label>品種</label><input id="variety" value="${esc(product?.variety || '')}">
       <label>血統</label><input id="lineage" value="${esc(product?.lineage || '')}">
-      <label>在庫数</label><input id="qty" type="number" min="0" step="1" value="${currentQty}" ${sold ? 'disabled' : ''}>
+      <label>${sold ? "在庫復帰数量" : "在庫数"}</label><input id="qty" type="number" min="0" step="1" value="${currentQty}"><small class="muted">${sold ? "売却済み商品を在庫へ戻す数量を入力してください。" : "現在の在庫数を入力してください。"}</small>
       <h3>仕入れ・原価情報</h3>
       <label>仕入れ金額</label><input id="purchaseAmount" type="number" min="0" step="0.01" value="${product?.purchase_amount ?? ''}">
       <label>仕入れ通貨</label><select id="purchaseCurrency">${[
@@ -213,9 +249,12 @@ async function productsView(view) {
         const price = Number($('price').value);
         const requestedStatus = $('status').value;
         const isNewSale = Boolean(product && requestedStatus === 'sold' && product.status !== 'sold');
+        const isRestore = Boolean(product && product.status === 'sold' && requestedStatus === 'available');
+        if (product && product.status === 'sold' && requestedStatus === 'reserved') throw new Error('売却済み商品は、いったん販売可能として在庫に戻してから取り置きにしてください');
         if (!name) throw new Error('商品名を入力してください');
         if (!product && requestedStatus === 'sold') throw new Error('新規商品は先に販売可能として登録し、SALESから販売登録してください');
         if (!Number.isInteger(qty) || qty < 0 || !Number.isFinite(price) || price < 0) throw new Error('在庫数・販売価格を確認してください');
+        if (isRestore && qty < 1) throw new Error('売却済み商品を在庫に戻す場合は、戻す数量を1以上入力してください');
         if (isNewSale && (!Number.isInteger(Number(product.stock_quantity)) || Number(product.stock_quantity) < 1)) throw new Error('売却できる在庫がありません');
 
         const removed = [...document.querySelectorAll('.removePhoto:checked')].map(el => Number(el.value));
@@ -240,7 +279,7 @@ async function productsView(view) {
           name,
           variety: $('variety').value.trim() || null,
           lineage: $('lineage').value.trim() || null,
-          stock_quantity: isNewSale ? Number(product.stock_quantity) : (requestedStatus === 'sold' ? 0 : qty),
+          stock_quantity: (isNewSale || isRestore) ? Number(product.stock_quantity) : (requestedStatus === 'sold' ? 0 : qty),
           selling_price: soldPrice,
           event_price: $('eventPrice').value === '' ? null : Number($('eventPrice').value),
           dm_price: $('dmPrice').value === '' ? null : Number($('dmPrice').value),
@@ -252,18 +291,26 @@ async function productsView(view) {
           other_cost_jpy: Number($('otherCost').value) || 0,
           paypal_fee_rate: feePercent / 100,
           target_profit_margin: $('targetMargin').value === '' ? null : Number($('targetMargin').value),
-          status: isNewSale ? product.status : requestedStatus,
+          status: (isNewSale || isRestore) ? product.status : requestedStatus,
           image_url: kept[0] || null,
           image_urls: kept,
           parent_type: $('parentType').value || null,
           parent_image_url: parentImage,
           customer_id: customerId
         };
-        if (isNewSale) record.stock_quantity = Number(product.stock_quantity);
+        if (isNewSale || isRestore) record.stock_quantity = Number(product.stock_quantity);
         const saved = product
-          ? await db.from('products').update(record).eq('id', product.id)
-          : await db.from('products').insert(record);
+          ? await db.from('products').update(record).eq('id', product.id).select('id').maybeSingle()
+          : await db.from('products').insert(record).select('id').single();
         if (saved.error) throw saved.error;
+        if (!saved.data?.id) {
+          throw new Error('商品を更新できませんでした。対象商品が存在しないか、更新権限がありません。データは再読み込みして確認してください。');
+        }
+
+        if (isRestore) {
+          const restored = await db.rpc('sf_restore_product_stock', { p_product_id: product.id, p_quantity: qty });
+          if (restored.error) throw new Error(`商品情報は保存されましたが、在庫復帰に失敗しました。数量・状態は変更されていません: ${restored.error.message}`);
+        }
 
         if (isNewSale) {
           const sale = await db.rpc('sf_register_sale', {
@@ -277,7 +324,7 @@ async function productsView(view) {
           if (sale.error) throw new Error(`商品情報は保存されましたが、売上登録は失敗しました。在庫・売却状態は販売関数で変更されていません: ${sale.error.message}`);
         }
 
-        note(isNewSale ? '売上を登録し、在庫を0に更新しました' : '商品情報を保存しました');
+        note(isNewSale ? '売上を登録し、在庫を0に更新しました' : (isRestore ? '在庫を復帰し、在庫履歴にも記録しました' : '商品情報を保存しました'));
         editor.innerHTML = '';
         await productsView(view);
       } catch (error) {
@@ -289,9 +336,9 @@ async function productsView(view) {
 
   $('add').onclick = () => openForm();
   list.addEventListener('click', (event) => {
-    const button = event.target.closest('.edit');
-    if (!button) return;
-    const product = data.find(p => String(p.id) === button.dataset.id);
+    const target = event.target.closest('[data-product-id]');
+    if (!target) return;
+    const product = data.find(p => String(p.id) === target.dataset.productId);
     if (product) openForm(product);
   });
   drawList();

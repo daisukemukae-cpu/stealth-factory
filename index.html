@@ -6,17 +6,19 @@
   <meta name="theme-color" content="#080909">
   <link rel="manifest" href="manifest.json">
   <title>STEALTH FACTORY</title>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <main>
     <header><h1>STEALTH FACTORY</h1><p>PRIVATE MANAGEMENT SYSTEM</p></header>
     <section id="connect"><h2>DATABASE CONNECTION</h2><input id="url" placeholder="Supabase Project URL"><input id="key" placeholder="Supabase publishable key"><button id="save">SAVE CONNECTION</button></section>
     <section id="auth" hidden><h2>SIGN IN</h2><input id="email" type="email" placeholder="Email"><input id="password" type="password" placeholder="Password"><button id="signin">SIGN IN</button><p id="authmsg"></p></section>
-    <section id="main" hidden><div class="bar"><b id="who">MANAGEMENT</b><button id="logout">LOG OUT</button></div><nav><button data-tab="dashboard">HOME</button><button data-tab="products">INVENTORY</button><button data-tab="customers">CUSTOMERS</button><button data-tab="sales">SALES</button></nav><div id="view"></div></section>
+    <section id="main" hidden><div class="bar"><b id="who">MANAGEMENT</b><button id="logout">LOG OUT</button></div><nav><button data-tab="dashboard">HOME</button><button data-tab="products">INVENTORY</button><button data-tab="customers">CUSTOMERS</button><button data-tab="sales">SALES</button><button data-tab="purchases">PURCHASES</button></nav><div id="view"></div></section>
     <p id="msg"></p>
   </main>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=8"></script>
+  <script src="management.js?v=2"></script>
+  <script src="purchases.js?v=2"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

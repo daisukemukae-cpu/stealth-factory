@@ -9,3 +9,20 @@
 #form textarea{width:100%;min-height:90px;padding:14px;margin:7px 0;background:#080909;color:#fff;border:1px solid #444;border-radius:5px;font:inherit}
 #form button:disabled,#saleForm button:disabled{opacity:.55}
 .instagram-link{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+
+/* Management dashboard */
+.mini-bars{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:end;height:190px}
+.mini-bar{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:end;gap:6px;min-width:0}
+.mini-bar b,.mini-bar small{font-size:11px;color:#aaa;white-space:nowrap}
+.bar-track{height:125px;width:100%;display:flex;align-items:end;background:#080909;border-radius:5px;overflow:hidden}
+.bar-track i{display:block;width:100%;background:#9ab7a4;border-radius:4px 4px 0 0}
+.weekday-bars>div{display:grid;grid-template-columns:22px 1fr 90px;align-items:center;gap:9px;margin:11px 0}
+.weekday-bars span{color:#aaa}.weekday-bars b{text-align:right;font-size:12px}
+.weekday-track{height:10px;background:#080909;border-radius:9px;overflow:hidden}
+.weekday-track i{display:block;height:100%;background:#9ab7a4;border-radius:9px}
+#saveExpense{width:100%;margin-top:12px}
+
+/* Purchase lot entry */
+#view textarea{width:100%;min-height:80px;padding:14px;margin:7px 0;background:#080909;color:#fff;border:1px solid #444;border-radius:5px;font:inherit}
+#view .stat small{display:block;color:#999;margin-top:8px;font-size:12px}
+#view section h3{margin-top:0}
